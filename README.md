@@ -33,9 +33,11 @@ macOS has no per-app input selection, so Input switches the system default input
 ## Use
 
 1. Open `/Applications/AudioControl.app` (speaker icon in the menu bar).
-2. Target Output Device / Target Input Device -> pick the devices; Target Output Volume / Target Input Volume -> pick the levels.
-3. Apps -> pick an app -> set Volume, Output, Input.
-4. Enable Launch at Login.
+2. Target Devices -> Output device / Input device -> pick the devices; turn on Set output volume / Set input volume and pick the levels (off = "Don't Change").
+3. Apps -> click an app -> set Volume, Output, Input.
+4. Turn on Launch at Login.
+
+The meters at the top show the volume of the current output and input devices, with a status line saying whether they are the targets.
 
 Logs: `log stream --predicate 'subsystem == "com.morrishoresh.AudioControl"'`
 

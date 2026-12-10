@@ -101,6 +101,39 @@ enum AudioDevices {
         return any
     }
 
+    /// Volume (0–1) of the main element, or the average of the channels; nil if the device has no volume control.
+    static func volume(_ id: AudioDeviceID, _ direction: Direction) -> Float32? {
+        if let main: Float32 = property(id, direction, kAudioDevicePropertyVolumeScalar, element: kAudioObjectPropertyElementMain) {
+            return main
+        }
+        let channels = channelCount(id, direction)
+        guard channels > 0 else { return nil }
+        let values = (1...channels).compactMap { channel -> Float32? in
+            property(id, direction, kAudioDevicePropertyVolumeScalar, element: UInt32(channel))
+        }
+        return values.isEmpty ? nil : values.reduce(0, +) / Float32(values.count)
+    }
+
+    static func isMuted(_ id: AudioDeviceID, _ direction: Direction) -> Bool {
+        let muted: UInt32? = property(id, direction, kAudioDevicePropertyMute, element: kAudioObjectPropertyElementMain)
+        return muted == 1
+    }
+
+    private static func property<T: BitwiseCopyable>(
+        _ id: AudioDeviceID,
+        _ direction: Direction,
+        _ selector: AudioObjectPropertySelector,
+        element: AudioObjectPropertyElement
+    ) -> T? {
+        var address = AudioObjectPropertyAddress(mSelector: selector, mScope: direction.scope, mElement: element)
+        guard AudioObjectHasProperty(id, &address) else { return nil }
+        let value = UnsafeMutablePointer<T>.allocate(capacity: 1)
+        defer { value.deallocate() }
+        var size = UInt32(MemoryLayout<T>.size)
+        guard AudioObjectGetPropertyData(id, &address, 0, nil, &size, value) == noErr else { return nil }
+        return value.pointee
+    }
+
     static func unmute(_ id: AudioDeviceID, _ direction: Direction) {
         _ = setProperty(id, direction, kAudioDevicePropertyMute, element: kAudioObjectPropertyElementMain, value: UInt32(0))
     }
