@@ -268,7 +268,7 @@ final class MeterRow: PanelRow {
         // Slightly see-through, so the meter sits in the card instead of on top of it.
         if let context = NSGraphicsContext.current?.cgContext {
             context.saveGState()
-            context.setAlpha(0.65)
+            context.setAlpha(0.4)
             context.beginTransparencyLayer(auxiliaryInfo: nil)
             Vintage.drawMeter(face, value: needle, caption: caption)
             context.endTransparencyLayer()
