@@ -183,6 +183,7 @@ class PanelRow: PressableView {
 // MARK: - Current device
 
 /// The current device of one direction: a meter showing its volume, its name, and whether it is the target.
+/// Dragging the needle sets the volume.
 final class MeterRow: PanelRow {
     enum TargetState: Equatable {
         /// No target device configured.
@@ -201,6 +202,9 @@ final class MeterRow: PanelRow {
     private var needle: CGFloat = 0
     private var velocity: CGFloat = 0
     private var animation: Timer?
+    /// Called with the new level (0...1) while the needle is dragged.
+    var onDrag: ((CGFloat) -> Void)?
+    private var dragging = false
 
     init(caption: String, device: String, level: CGFloat?, state: TargetState) {
         self.caption = caption
@@ -215,7 +219,8 @@ final class MeterRow: PanelRow {
 
     func update(device: String, level: CGFloat?, state: TargetState) {
         self.device = device
-        self.level = level
+        // While dragging, the dragged level stands; the device catches up after the release.
+        if !dragging { self.level = level }
         self.state = state
         updateAccessibility()
         animate()
@@ -263,8 +268,39 @@ final class MeterRow: PanelRow {
         }
     }
 
+    private var face: NSRect { NSRect(x: content.minX, y: 6, width: 132, height: 58) }
+
+    override func mouseDown(with event: NSEvent) {
+        guard level != nil, onDrag != nil, face.contains(convert(event.locationInWindow, from: nil)) else {
+            return super.mouseDown(with: event)
+        }
+        dragging = true
+        follow(event)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard dragging else { return super.mouseDragged(with: event) }
+        follow(event)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard dragging else { return super.mouseUp(with: event) }
+        dragging = false
+    }
+
+    /// Puts the needle where the pointer is, without the swing, and reports the level.
+    private func follow(_ event: NSEvent) {
+        let value = Vintage.meterValue(at: convert(event.locationInWindow, from: nil), in: face)
+        level = value
+        needle = value
+        velocity = 0
+        updateAccessibility()
+        needsDisplay = true
+        onDrag?(value)
+    }
+
     override func drawContent() {
-        let face = NSRect(x: content.minX, y: 6, width: 132, height: 58)
+        let face = self.face
         // Slightly see-through, so the meter sits in the card instead of on top of it.
         if let context = NSGraphicsContext.current?.cgContext {
             context.saveGState()

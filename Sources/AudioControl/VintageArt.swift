@@ -65,6 +65,18 @@ enum Vintage {
         NSPoint(x: center.x + sin(angle) * distance, y: center.y - cos(angle) * distance)
     }
 
+    /// Needle pivot (below the face), scale radius and half the scale's sweep (radians) of a meter drawn in `rect`.
+    static func meterGeometry(_ rect: NSRect) -> (pivot: NSPoint, radius: CGFloat, sweep: CGFloat) {
+        (NSPoint(x: rect.midX, y: rect.maxY + rect.height * 0.32), rect.height * 1.02, 46 * .pi / 180)
+    }
+
+    /// The reading (0...1) the needle of a meter drawn in `rect` shows when it points at `point`.
+    static func meterValue(at point: NSPoint, in rect: NSRect) -> CGFloat {
+        let (pivot, _, sweep) = meterGeometry(rect)
+        let angle = atan2(point.x - pivot.x, pivot.y - point.y)
+        return min(1, max(0, (angle + sweep) / (2 * sweep)))
+    }
+
     /// A backlit needle meter reading 0...1 (nil: no reading, needle at rest).
     static func drawMeter(_ rect: NSRect, value: CGFloat, caption: String) {
         let face = NSBezierPath(roundedRect: rect, xRadius: 2, yRadius: 2)
@@ -77,9 +89,7 @@ enum Vintage {
 
         NSGraphicsContext.saveGraphicsState()
         face.addClip()
-        let pivot = NSPoint(x: rect.midX, y: rect.maxY + rect.height * 0.32)
-        let radius = rect.height * 1.02
-        let sweep: CGFloat = 46 * .pi / 180
+        let (pivot, radius, sweep) = meterGeometry(rect)
         func angle(_ v: CGFloat) -> CGFloat { -sweep + 2 * sweep * v }
 
         // Scale arc, red zone at the top end.

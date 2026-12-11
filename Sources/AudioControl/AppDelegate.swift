@@ -326,7 +326,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func makeMeterRow(_ direction: Direction) -> MeterRow {
         let current = currentDevice(direction)
-        return MeterRow(caption: direction.label.uppercased(), device: current.name, level: current.level, state: current.state)
+        let row = MeterRow(caption: direction.label.uppercased(), device: current.name, level: current.level, state: current.state)
+        row.onDrag = { [weak self] level in self?.setCurrentVolume(direction, level) }
+        return row
+    }
+
+    /// Sets the current device's volume from its dragged meter, unmuting it.
+    private func setCurrentVolume(_ direction: Direction, _ level: CGFloat) {
+        guard let id = AudioDevices.defaultDeviceID(direction) else { return }
+        if AudioDevices.isMuted(id, direction) { AudioDevices.setMuted(id, direction, false) }
+        if !AudioDevices.setVolume(id, direction, Float32(level)) {
+            log.error("Current \(direction.label, privacy: .public) device has no settable volume")
+        }
     }
 
     private func updateMeters() {

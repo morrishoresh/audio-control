@@ -37,7 +37,7 @@ macOS has no per-app input selection, so Input switches the system default input
 3. Apps -> click an app -> set Volume, Output, Input.
 4. Turn on Launch at Login.
 
-The meters at the top show the volume of the current output and input devices, with a status line saying whether they are the targets.
+The meters at the top show the volume of the current output and input devices, with a status line saying whether they are the targets. Drag a meter's needle to change that device's volume.
 
 Logs: `log stream --predicate 'subsystem == "com.morrishoresh.AudioControl"'`
 

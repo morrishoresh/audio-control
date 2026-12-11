@@ -119,6 +119,11 @@ enum AudioDevices {
         return muted == 1
     }
 
+    @discardableResult
+    static func setMuted(_ id: AudioDeviceID, _ direction: Direction, _ muted: Bool) -> Bool {
+        setProperty(id, direction, kAudioDevicePropertyMute, element: kAudioObjectPropertyElementMain, value: UInt32(muted ? 1 : 0))
+    }
+
     private static func property<T: BitwiseCopyable>(
         _ id: AudioDeviceID,
         _ direction: Direction,
