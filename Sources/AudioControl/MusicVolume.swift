@@ -15,7 +15,12 @@ final class MusicVolume {
 
     private let log = Logger(subsystem: "com.morrishoresh.AudioControl", category: "music")
     private let queue = DispatchQueue(label: "com.morrishoresh.AudioControl.music-volume")
-    private var pendingSet: Int?
+    /// Change not yet sent: a volume (nil: Music's current volume, read just before sending) plus a relative change.
+    private var pending: (volume: Int?, delta: Int)?
+    /// The last volume sent and what Music reported right after. Music rounds its volume to steps of about 3%, so
+    /// adding 1% to the rounded value would never go up; while Music still reports `readBack`, relative changes
+    /// start from `sent` instead.
+    private var lastSent: (sent: Int, readBack: Int)?
     private var sending = false
     /// Incremented on every `set`, so a read that started before a change is discarded instead of undoing it.
     private var setCount = 0
@@ -37,9 +42,7 @@ final class MusicVolume {
         refreshing = true
         let startCount = setCount
         queue.async { [log, receivers] in
-            let names = Self.remoteNames(log: log)
-            let fromReceiver = names.first.flatMap { receivers.volume(airPlayName: $0) }
-            let volume = fromReceiver ?? Self.run(Self.getScript, log: log).map { Int($0.int32Value) }
+            let volume = Self.read(names: Self.remoteNames(log: log), receivers: receivers, log: log)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     self.refreshing = false
@@ -55,27 +58,53 @@ final class MusicVolume {
         setCount += 1
         cached = volume
         guard isRunning else { return }
-        pendingSet = volume
+        pending = (volume, 0)
+        sendNext()
+    }
+
+    /// Changes the volume by `delta` from Music's current volume; changes made before it is sent are combined.
+    func adjust(by delta: Int) {
+        setCount += 1
+        guard isRunning else { return }
+        pending = (pending?.volume, (pending?.delta ?? 0) + delta)
         sendNext()
     }
 
     private func sendNext() {
-        guard !sending, let volume = pendingSet else { return }
-        pendingSet = nil
+        guard !sending, let change = pending else { return }
+        pending = nil
         sending = true
+        let lastSent = self.lastSent
         queue.async { [log, receivers] in
-            for name in Self.remoteNames(log: log) where receivers.setVolume(airPlayName: name, volume) {
-                log.info("\(name, privacy: .public) volume set to \(volume)% over network control")
+            let names = Self.remoteNames(log: log)
+            var sent: (sent: Int, readBack: Int)?
+            let base = change.volume ?? Self.read(names: names, receivers: receivers, log: log).map { current in
+                current == lastSent?.readBack ? lastSent!.sent : current
             }
-            // Also keeps Music's own display of the volume in step.
-            _ = Self.run(Self.setScript(volume), log: log)
+            if let base {
+                let target = min(100, max(0, base + change.delta))
+                for name in names where receivers.setVolume(airPlayName: name, target) {
+                    log.info("\(name, privacy: .public) volume set to \(target)% over network control")
+                }
+                // Also keeps Music's own display of the volume in step.
+                _ = Self.run(Self.setScript(target), log: log)
+                sent = Self.read(names: names, receivers: receivers, log: log).map { (target, $0) }
+            }
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
+                    self.lastSent = sent
+                    // A `set` waiting to be sent has already put its own value in `cached`.
+                    if let sent, self.pending?.volume == nil { self.cached = sent.readBack }
                     self.sending = false
                     self.sendNext()
                 }
             }
         }
+    }
+
+    /// The first selected receiver's volume over network control, otherwise Music's volume over AppleScript.
+    private nonisolated static func read(names: [String], receivers: ReceiverControl, log: Logger) -> Int? {
+        names.first.flatMap { receivers.volume(airPlayName: $0) } ?? run(getScript, log: log).map { Int($0.int32Value) }
     }
 
     /// Selected AirPlay receivers other than this Mac.
@@ -85,11 +114,11 @@ final class MusicVolume {
     private nonisolated static let namesScript = """
         tell application id "\(bundleID)"
             \(remoteDevices)
-            set names to ""
+            set deviceNames to ""
             repeat with device in remote
-                set names to names & (name of device) & linefeed
+                set deviceNames to deviceNames & (name of device) & linefeed
             end repeat
-            return names
+            return deviceNames
         end tell
         """
 

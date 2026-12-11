@@ -13,6 +13,8 @@ final class PlayerStateMonitor {
     private let queue = DispatchQueue(label: "com.morrishoresh.AudioControl.player-state")
 
     private var playing: Set<String> = []
+    /// Called with the bundle ID when an app starts playing.
+    var onStartPlaying: ((String) -> Void)?
 
     init() {
         for (bundleID, name) in Self.notifications {
@@ -54,7 +56,7 @@ final class PlayerStateMonitor {
 
     private func set(_ bundleID: String, playing isPlaying: Bool) {
         if isPlaying {
-            playing.insert(bundleID)
+            if playing.insert(bundleID).inserted { onStartPlaying?(bundleID) }
         } else {
             playing.remove(bundleID)
         }

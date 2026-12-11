@@ -21,6 +21,8 @@ Volume and Output use Core Audio process taps: the app's audio is muted at the s
 
 Music is the exception for Volume: its slider works like Music's own volume slider, over AppleScript. While Music plays to AirPlay (which bypasses Core Audio) it sets the selected receivers' volume, otherwise Music's player volume. Receivers that ignore AirPlay volume but accept Denon/Marantz network control (TCP port 23) are set directly, with 100% at the receiver's volume limit; this needs the Local Network permission. Requires the Automation permission for Music; reset restores the volume Music had before the first change.
 
+While Music is playing, the volume keys change Music's volume (1% per press, the same volume as its slider) instead of the system volume. This needs the Accessibility permission (System Settings > Privacy & Security > Accessibility), which is asked for on first launch.
+
 macOS has no per-app input selection, so Input switches the system default input while the app captures. The most recently started capture wins. When no app with an Input setting is capturing, the default input returns to Target Input Device, or to the device it was before. Apps that pick their own microphone instead of following the system default are not affected.
 
 ## Build / install

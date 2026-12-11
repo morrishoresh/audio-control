@@ -24,6 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let router = AppAudioRouter()
     private let playerState = PlayerStateMonitor()
     private let musicVolume = MusicVolume()
+    private let volumeKeys = VolumeKeys()
     /// Open lists and apps in the menu, e.g. "target.Output", "app.<bundle ID>", "app.<bundle ID>.Input".
     private var expanded: Set<String> = []
     private var menuIsOpen = false
@@ -77,6 +78,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         migrateLegacySettings()
         playerState.readInitialState()
+        startVolumeKeys()
         router.globalInputTarget = { [weak self] in self?.targetUID(.input) }
         router.onInputChange = { [weak self] in self?.updateIcon() }
 
@@ -104,6 +106,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         router.stopAll()
+    }
+
+    /// The volume keys change Music's volume instead of the system volume while Music is playing.
+    private func startVolumeKeys() {
+        volumeKeys.shouldHandle = { [weak self] in self?.playerState.isPlaying(MusicVolume.bundleID) ?? false }
+        volumeKeys.onStep = { [weak self] delta in self?.musicVolume.adjust(by: delta) }
+        // The tap can stop receiving events without being reported as disabled; recreating it recovers.
+        playerState.onStartPlaying = { [weak self] bundleID in
+            if MusicVolume.handles(bundleID) { self?.volumeKeys.restart() }
+        }
+        volumeKeys.start()
     }
 
     @objc private func didWake() {

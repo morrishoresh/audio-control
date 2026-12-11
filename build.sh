@@ -13,7 +13,7 @@ build/icon-renderer appicon build/AppIcon.iconset
 iconutil -c icns build/AppIcon.iconset -o "$APP/Contents/Resources/AppIcon.icns"
 cp .build/release/AudioControl "$APP/Contents/MacOS/"
 cp Info.plist "$APP/Contents/"
-codesign --force --sign - "$APP"
+codesign --force --sign - --requirements '=designated => identifier "com.morrishoresh.AudioControl"' "$APP"
 echo "Built $APP"
 
 if [[ "${1:-}" == "--install" ]]; then
