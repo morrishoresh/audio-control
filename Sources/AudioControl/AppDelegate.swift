@@ -120,7 +120,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         musicVolume.onReport = { [weak self] percent in self?.volumeHUD.update(percent: percent) }
         // The tap can stop receiving events without being reported as disabled; recreating it recovers.
         playerState.onStartPlaying = { [weak self] bundleID in
-            if MusicVolume.handles(bundleID) { self?.volumeKeys.restart() }
+            guard MusicVolume.handles(bundleID) else { return }
+            self?.volumeKeys.restart()
+            // Known before the first key press, so the volume indicator opens at the right level.
+            self?.musicVolume.refresh { _ in }
         }
         volumeKeys.start()
     }

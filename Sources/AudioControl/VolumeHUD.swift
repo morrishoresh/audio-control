@@ -1,10 +1,10 @@
 import AppKit
 
 /// On-screen volume indicator like the one macOS shows for the volume keys: a panel at the top right of the screen
-/// with a title, a speaker icon and a level bar. Shown by `show`, fades out after a moment without changes.
+/// with a title, a speaker icon and the menu's slider. Shown by `show`, fades out after a moment without changes.
 @MainActor
 final class VolumeHUD {
-    private static let size = NSSize(width: 260, height: 62)
+    private static let size = NSSize(width: 260, height: 66)
     private static let margin: CGFloat = 8
     private static let visibleFor: TimeInterval = 1.5
     private static let fadeDuration: TimeInterval = 0.3
@@ -12,13 +12,21 @@ final class VolumeHUD {
     private var panel: NSPanel?
     private let titleField = NSTextField(labelWithString: "")
     private let icon = NSImageView()
-    private let bar = LevelBar()
+    private let slider = SliderControl(percent: 0, label: "Volume")
     private var hideTimer: Timer?
 
     var isVisible: Bool { hideTimer != nil }
+    /// Title of a `show` that had no level yet, and when it was asked for; shown by the next `update`.
+    private var waiting: (title: String, since: Date)?
 
-    /// Shows `percent` (nil: level not known yet, the bar keeps its last value) and restarts the fade-out delay.
+    /// Shows `percent` and restarts the fade-out delay. With nil (level not known yet), waits for `update`
+    /// instead of showing a wrong level; while visible, keeps the current level.
     func show(title: String, percent: Int?) {
+        guard percent != nil || isVisible else {
+            waiting = (title, Date())
+            return
+        }
+        waiting = nil
         let panel = self.panel ?? makePanel()
         titleField.stringValue = title
         if let percent { setLevel(percent) }
@@ -31,23 +39,26 @@ final class VolumeHUD {
         }
     }
 
-    /// Updates the level while the HUD is visible, without extending how long it stays.
+    /// Updates the level while the HUD is visible, or shows it if a `show` is waiting for the level.
     func update(percent: Int) {
-        guard isVisible else { return }
-        setLevel(percent)
+        if let waiting, Date().timeIntervalSince(waiting.since) < Self.visibleFor {
+            show(title: waiting.title, percent: percent)
+        } else if isVisible {
+            setLevel(percent)
+        }
+        waiting = nil
     }
 
     private func setLevel(_ percent: Int) {
         let clamped = min(100, max(0, percent))
-        bar.fraction = CGFloat(clamped) / 100
+        slider.setPercent(clamped)
         let symbol = switch clamped {
         case 0: "speaker.slash.fill"
         case 1...33: "speaker.wave.1.fill"
         case 34...66: "speaker.wave.2.fill"
         default: "speaker.wave.3.fill"
         }
-        icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Volume \(clamped)%")
-        bar.setAccessibilityValue(clamped)
+        icon.image = Panel.symbol(symbol, size: 12, color: .secondaryLabelColor)
     }
 
     private func hide() {
@@ -87,28 +98,24 @@ final class VolumeHUD {
         panel.alphaValue = 0
 
         let content = NSView(frame: NSRect(origin: .zero, size: Self.size))
-        titleField.font = .systemFont(ofSize: 13, weight: .semibold)
+        titleField.font = Panel.titleFont
         titleField.textColor = .labelColor
-        icon.symbolConfiguration = .init(pointSize: 13, weight: .regular)
-        icon.contentTintColor = .labelColor
         icon.imageAlignment = .alignLeft
-        bar.setAccessibilityRole(.levelIndicator)
-        bar.setAccessibilityLabel("Volume")
-        for view in [titleField, icon, bar] {
+        for view in [titleField, icon, slider] {
             view.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(view)
         }
         NSLayoutConstraint.activate([
-            titleField.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 16),
-            titleField.trailingAnchor.constraint(lessThanOrEqualTo: content.trailingAnchor, constant: -16),
-            titleField.topAnchor.constraint(equalTo: content.topAnchor, constant: 11),
-            icon.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 16),
-            icon.widthAnchor.constraint(equalToConstant: 22),
-            icon.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
-            bar.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 6),
-            bar.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -16),
-            bar.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -14),
-            bar.heightAnchor.constraint(equalToConstant: 6),
+            titleField.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: Panel.padding + 4),
+            titleField.trailingAnchor.constraint(lessThanOrEqualTo: content.trailingAnchor, constant: -Panel.padding - 4),
+            titleField.topAnchor.constraint(equalTo: content.topAnchor, constant: 10),
+            icon.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: Panel.padding + 4),
+            icon.widthAnchor.constraint(equalToConstant: 20),
+            icon.centerYAnchor.constraint(equalTo: slider.centerYAnchor),
+            slider.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 2),
+            slider.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -Panel.padding - 4),
+            slider.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -8),
+            slider.heightAnchor.constraint(equalToConstant: 28),
         ])
 
         let cornerRadius: CGFloat = 18
@@ -132,23 +139,5 @@ final class VolumeHUD {
         }
         self.panel = panel
         return panel
-    }
-}
-
-/// Capsule track filled to `fraction`.
-private final class LevelBar: NSView {
-    var fraction: CGFloat = 0 {
-        didSet { needsDisplay = true }
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let radius = bounds.height / 2
-        NSColor.tertiaryLabelColor.setFill()
-        NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
-        guard fraction > 0 else { return }
-        var filled = bounds
-        filled.size.width = max(bounds.height, bounds.width * fraction)
-        NSColor.labelColor.setFill()
-        NSBezierPath(roundedRect: filled, xRadius: radius, yRadius: radius).fill()
     }
 }
