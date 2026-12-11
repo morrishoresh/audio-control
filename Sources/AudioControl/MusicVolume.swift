@@ -2,8 +2,9 @@ import AppKit
 import os
 
 /// Music's volume, matching Music's own volume slider: the selected AirPlay receivers' volume while Music plays to
-/// AirPlay (which bypasses Core Audio), otherwise Music's player volume. Set over AppleScript; receivers that ignore
-/// AirPlay volume but accept Denon/Marantz network control are set directly (`ReceiverControl`).
+/// AirPlay (which bypasses Core Audio), otherwise Music's player volume. Set over AppleScript; receivers that accept
+/// Denon/Marantz network control are set directly (`ReceiverControl`) and get no AirPlay volume: they map AirPlay
+/// volume to a much louder level, which would override the level set over the network.
 /// Work runs off the main thread, latest value wins.
 /// Nothing is sent while Music is not running, so it is never launched by this.
 @MainActor
@@ -83,11 +84,13 @@ final class MusicVolume {
             }
             if let base {
                 let target = min(100, max(0, base + change.delta))
-                for name in names where receivers.setVolume(airPlayName: name, target) {
+                let networkNames = names.filter { receivers.setVolume(airPlayName: $0, target) }
+                for name in networkNames {
                     log.info("\(name, privacy: .public) volume set to \(target)% over network control")
                 }
-                // Also keeps Music's own display of the volume in step.
-                _ = Self.run(Self.setScript(target), log: log)
+                if names.isEmpty || networkNames.count < names.count {
+                    _ = Self.run(Self.setScript(target, excluding: networkNames), log: log)
+                }
                 sent = Self.read(names: names, receivers: receivers, log: log).map { (target, $0) }
             }
             DispatchQueue.main.async {
@@ -135,15 +138,19 @@ final class MusicVolume {
         end tell
         """
 
-    private nonisolated static func setScript(_ volume: Int) -> String {
-        """
+    /// Sets Music's player volume, or with receivers selected, the AirPlay volume of those not in `excluded`.
+    private nonisolated static func setScript(_ volume: Int, excluding excluded: [String]) -> String {
+        let excludedList = excluded.map { name in
+            "\"" + name.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
+        }.joined(separator: ", ")
+        return """
         tell application id "\(bundleID)"
             \(remoteDevices)
             if remote is {} then
                 set sound volume to \(volume)
             else
                 repeat with device in remote
-                    set sound volume of device to \(volume)
+                    if {name of device} is not in {\(excludedList)} then set sound volume of device to \(volume)
                 end repeat
             end if
         end tell
