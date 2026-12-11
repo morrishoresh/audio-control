@@ -16,7 +16,8 @@ final class MusicVolume {
 
     private let log = Logger(subsystem: "com.morrishoresh.AudioControl", category: "music")
     private let queue = DispatchQueue(label: "com.morrishoresh.AudioControl.music-volume")
-    /// Change not yet sent: a volume (nil: Music's current volume, read just before sending) plus a relative change.
+    /// Change not yet sent: a volume (nil: Music's current volume, read just before sending) plus a relative change
+    /// in steps: 1% each, or one level each for receivers under network control.
     private var pending: (volume: Int?, delta: Int)?
     /// The last volume sent and what Music reported right after. Music rounds its volume to steps of about 3%, so
     /// adding 1% to the rounded value would never go up; while Music still reports `readBack`, relative changes
@@ -78,26 +79,40 @@ final class MusicVolume {
         let lastSent = self.lastSent
         queue.async { [log, receivers] in
             let names = Self.remoteNames(log: log)
-            var sent: (sent: Int, readBack: Int)?
-            let base = change.volume ?? Self.read(names: names, receivers: receivers, log: log).map { current in
-                current == lastSent?.readBack ? lastSent!.sent : current
+            // Receivers under network control step in their own levels: 1% of the volume limit is less than a
+            // level, so most 1% steps would round to the level they started from.
+            var networkNames: [String] = []
+            var reported: Int?
+            for name in names {
+                guard let level = receivers.level(airPlayName: name) else { continue }
+                let wanted = change.volume.map { level.max * Double($0) / 100 } ?? level.volume + Double(change.delta)
+                let target = Int(min(level.max, max(0, wanted)).rounded())
+                guard receivers.setLevel(airPlayName: name, target) else { continue }
+                networkNames.append(name)
+                let percent = ReceiverControl.Level(volume: Double(target), max: level.max).percent
+                reported = reported ?? percent
+                log.info("\(name, privacy: .public) volume set to level \(target) (\(percent)%) over network control")
             }
-            if let base {
-                let target = min(100, max(0, base + change.delta))
-                let networkNames = names.filter { receivers.setVolume(airPlayName: $0, target) }
-                for name in networkNames {
-                    log.info("\(name, privacy: .public) volume set to \(target)% over network control")
+
+            // Music's player volume, or AirPlay volume for the other receivers.
+            var sent: (sent: Int, readBack: Int)?
+            if names.isEmpty || networkNames.count < names.count {
+                let base = change.volume ?? Self.run(Self.getScript(excluding: networkNames), log: log).map { result in
+                    let current = Int(result.int32Value)
+                    return current == lastSent?.readBack ? lastSent!.sent : current
                 }
-                if names.isEmpty || networkNames.count < names.count {
+                if let base {
+                    let target = min(100, max(0, base + change.delta))
                     _ = Self.run(Self.setScript(target, excluding: networkNames), log: log)
+                    sent = Self.run(Self.getScript(excluding: networkNames), log: log).map { (target, Int($0.int32Value)) }
+                    reported = reported ?? sent?.readBack
                 }
-                sent = Self.read(names: names, receivers: receivers, log: log).map { (target, $0) }
             }
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     self.lastSent = sent
                     // A `set` waiting to be sent has already put its own value in `cached`.
-                    if let sent, self.pending?.volume == nil { self.cached = sent.readBack }
+                    if let reported, self.pending?.volume == nil { self.cached = reported }
                     self.sending = false
                     self.sendNext()
                 }
@@ -107,7 +122,8 @@ final class MusicVolume {
 
     /// The first selected receiver's volume over network control, otherwise Music's volume over AppleScript.
     private nonisolated static func read(names: [String], receivers: ReceiverControl, log: Logger) -> Int? {
-        names.first.flatMap { receivers.volume(airPlayName: $0) } ?? run(getScript, log: log).map { Int($0.int32Value) }
+        names.first.flatMap { receivers.level(airPlayName: $0)?.percent }
+            ?? run(getScript(excluding: []), log: log).map { Int($0.int32Value) }
     }
 
     /// Selected AirPlay receivers other than this Mac.
@@ -130,27 +146,36 @@ final class MusicVolume {
         return names.split(separator: "\n").map(String.init).filter { !$0.isEmpty }
     }
 
-    private nonisolated static let getScript = """
+    /// AppleScript list of `names`.
+    private nonisolated static func list(_ names: [String]) -> String {
+        "{" + names.map { name in
+            "\"" + name.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
+        }.joined(separator: ", ") + "}"
+    }
+
+    /// Music's player volume, or with receivers selected, the AirPlay volume of the first not in `excluded`.
+    private nonisolated static func getScript(excluding excluded: [String]) -> String {
+        """
         tell application id "\(bundleID)"
             \(remoteDevices)
             if remote is {} then return sound volume
-            return sound volume of item 1 of remote
+            repeat with device in remote
+                if {name of device} is not in \(list(excluded)) then return sound volume of device
+            end repeat
         end tell
         """
+    }
 
     /// Sets Music's player volume, or with receivers selected, the AirPlay volume of those not in `excluded`.
     private nonisolated static func setScript(_ volume: Int, excluding excluded: [String]) -> String {
-        let excludedList = excluded.map { name in
-            "\"" + name.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
-        }.joined(separator: ", ")
-        return """
+        """
         tell application id "\(bundleID)"
             \(remoteDevices)
             if remote is {} then
                 set sound volume to \(volume)
             else
                 repeat with device in remote
-                    if {name of device} is not in {\(excludedList)} then set sound volume of device to \(volume)
+                    if {name of device} is not in \(list(excluded)) then set sound volume of device to \(volume)
                 end repeat
             end if
         end tell

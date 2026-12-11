@@ -2,10 +2,19 @@ import Foundation
 import Network
 
 /// Volume of AirPlay receivers that also accept Denon/Marantz network control (TCP 23, "MV?" / "MVnn").
-/// For receivers that ignore AirPlay volume. All calls block, so they run off the main thread.
+/// All calls block, so they run off the main thread.
 final class ReceiverControl: @unchecked Sendable {
     private struct Receiver {
         let host: NWEndpoint.Host
+    }
+
+    /// Volume level and volume limit (MVMAX), in the receiver's own units.
+    struct Level {
+        let volume: Double
+        let max: Double
+
+        /// Volume as 0–100% of the volume limit.
+        var percent: Int { Int((volume / max * 100).rounded()) }
     }
 
     private static let port: NWEndpoint.Port = 23
@@ -18,37 +27,43 @@ final class ReceiverControl: @unchecked Sendable {
     private var receivers: [String: Receiver] = [:]
     private var unsupported: [String: Date] = [:]
 
-    /// Receiver volume as 0–100% of its volume limit (MVMAX), or nil if the receiver does not accept control.
-    func volume(airPlayName name: String) -> Int? {
-        guard let receiver = receiver(name), let state = query(receiver.host) else { return nil }
-        return Int((Double(state.volume) / Double(state.max) * 100).rounded())
+    /// The receiver's volume level, or nil if the receiver does not accept control.
+    func level(airPlayName name: String) -> Level? {
+        receiver(name).flatMap { query($0.host) }
     }
 
-    /// Sets the receiver volume to `percent` of its volume limit. Returns false if the receiver does not accept control.
+    /// Sets the receiver's volume to a whole `level`. Returns false if the receiver does not accept control.
     @discardableResult
-    func setVolume(airPlayName name: String, _ percent: Int) -> Bool {
-        guard let receiver = receiver(name), let state = query(receiver.host) else { return false }
-        let level = Int((Double(state.max) * Double(min(max(percent, 0), 100)) / 100).rounded())
-        return send(String(format: "MV%02d", level), to: receiver.host, wait: 0.2) != nil
+    func setLevel(airPlayName name: String, _ level: Int) -> Bool {
+        guard let receiver = receiver(name) else { return false }
+        // The receiver confirms with its new level.
+        return send(String(format: "MV%02d", max(level, 0)), to: receiver.host, wait: 0.2) { lines in
+            lines.contains { Self.volume(in: $0) != nil }
+        } != nil
     }
 
     // MARK: - Helpers
 
     /// Current level and volume limit, from the reply to "MV?" ("MV40", "MV405" for 40.5, "MVMAX 60").
-    private func query(_ host: NWEndpoint.Host) -> (volume: Double, max: Double)? {
-        guard let lines = send("MV?", to: host, wait: 0.4) else { return nil }
-        var volume: Double?
-        var limit = 98.0
-        for line in lines where line.hasPrefix("MV") {
-            let value = line.dropFirst(2)
-            if value.hasPrefix("MAX") {
-                limit = Double(value.dropFirst(3).trimmingCharacters(in: .whitespaces)).map(Self.level) ?? limit
-            } else if let raw = Double(value) {
-                volume = Self.level(raw)
-            }
+    private func query(_ host: NWEndpoint.Host) -> Level? {
+        let lines = send("MV?", to: host, wait: 0.4) { lines in
+            lines.contains { Self.volume(in: $0) != nil } && lines.contains { Self.limit(in: $0) != nil }
         }
-        guard let volume, limit > 0 else { return nil }
-        return (volume, limit)
+        guard let lines, let volume = lines.compactMap(Self.volume(in:)).last else { return nil }
+        let limit = lines.compactMap(Self.limit(in:)).last ?? 98
+        return limit > 0 ? Level(volume: volume, max: limit) : nil
+    }
+
+    /// The level in a line "MV40" or "MV405".
+    private static func volume(in line: String) -> Double? {
+        guard line.hasPrefix("MV"), !line.hasPrefix("MVMAX") else { return nil }
+        return Double(line.dropFirst(2)).map(level)
+    }
+
+    /// The volume limit in a line "MVMAX 60".
+    private static func limit(in line: String) -> Double? {
+        guard line.hasPrefix("MVMAX") else { return nil }
+        return Double(line.dropFirst(5).trimmingCharacters(in: .whitespaces)).map(level)
     }
 
     /// "405" means 40.5; two-digit values are whole levels.
@@ -68,7 +83,7 @@ final class ReceiverControl: @unchecked Sendable {
         }
         lock.unlock()
 
-        let found = resolve(name).flatMap { host in send("MV?", to: host, wait: 0.4)?.contains { $0.hasPrefix("MV") } == true ? host : nil }
+        let found = resolve(name).flatMap { host in query(host) != nil ? host : nil }
         lock.lock()
         defer { lock.unlock() }
         if let found {
@@ -107,8 +122,11 @@ final class ReceiverControl: @unchecked Sendable {
         return host
     }
 
-    /// Sends `command` and returns the reply lines received within `wait`, or nil if the connection failed.
-    private func send(_ command: String, to host: NWEndpoint.Host, wait: TimeInterval) -> [String]? {
+    /// Sends `command` and returns the complete reply lines received once `isComplete` accepts them, or when `wait`
+    /// runs out. Nil if the connection failed.
+    private func send(
+        _ command: String, to host: NWEndpoint.Host, wait: TimeInterval, until isComplete: ([String]) -> Bool
+    ) -> [String]? {
         let connection = NWConnection(host: host, port: Self.port, using: .tcp)
         let ready = DispatchSemaphore(value: 0)
         var isReady = false
@@ -129,6 +147,7 @@ final class ReceiverControl: @unchecked Sendable {
 
         connection.send(content: Data((command + "\r").utf8), completion: .contentProcessed { _ in })
         var received = Data()
+        var lines: [String] = []
         let deadline = Date().addingTimeInterval(wait)
         while Date() < deadline {
             let chunk = DispatchSemaphore(value: 0)
@@ -137,10 +156,13 @@ final class ReceiverControl: @unchecked Sendable {
                 chunk.signal()
             }
             if chunk.wait(timeout: .now() + deadline.timeIntervalSinceNow) == .timedOut { break }
+            // Only lines ended by CR are complete; the rest may continue in the next chunk.
+            let text = String(decoding: received, as: UTF8.self)
+            lines = text.split(separator: "\r", omittingEmptySubsequences: false).dropLast()
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            if isComplete(lines) { break }
         }
-        return String(decoding: received, as: UTF8.self)
-            .split(separator: "\r")
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
+        return lines
     }
 }

@@ -5,7 +5,7 @@ import os
 /// does not change, and reported to `onStep` instead. Uses an event tap, which needs the Accessibility permission.
 @MainActor
 final class VolumeKeys {
-    /// Percent per key press.
+    /// Steps per key press: 1% each, or one level each for receivers under network control.
     static let step = 1
 
     /// NX_SYSDEFINED: media keys arrive as system-defined events.
