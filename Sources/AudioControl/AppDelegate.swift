@@ -25,6 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let playerState = PlayerStateMonitor()
     private let musicVolume = MusicVolume()
     private let volumeKeys = VolumeKeys()
+    private let volumeHUD = VolumeHUD()
     /// Open lists and apps in the menu, e.g. "target.Output", "app.<bundle ID>", "app.<bundle ID>.Input".
     private var expanded: Set<String> = []
     private var menuIsOpen = false
@@ -111,7 +112,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// The volume keys change Music's volume instead of the system volume while Music is playing.
     private func startVolumeKeys() {
         volumeKeys.shouldHandle = { [weak self] in self?.playerState.isPlaying(MusicVolume.bundleID) ?? false }
-        volumeKeys.onStep = { [weak self] delta in self?.musicVolume.adjust(by: delta) }
+        volumeKeys.onStep = { [weak self] delta in
+            guard let self else { return }
+            musicVolume.adjust(by: delta)
+            volumeHUD.show(title: "Music", percent: musicVolume.cached)
+        }
+        musicVolume.onReport = { [weak self] percent in self?.volumeHUD.update(percent: percent) }
         // The tap can stop receiving events without being reported as disabled; recreating it recovers.
         playerState.onStartPlaying = { [weak self] bundleID in
             if MusicVolume.handles(bundleID) { self?.volumeKeys.restart() }

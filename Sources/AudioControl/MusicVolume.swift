@@ -13,6 +13,8 @@ final class MusicVolume {
 
     /// Last volume read from or set on Music.
     private(set) var cached: Int?
+    /// Called with the volume Music reports after each change is sent.
+    var onReport: (Int) -> Void = { _ in }
 
     private let log = Logger(subsystem: "com.morrishoresh.AudioControl", category: "music")
     private let queue = DispatchQueue(label: "com.morrishoresh.AudioControl.music-volume")
@@ -112,7 +114,10 @@ final class MusicVolume {
                 MainActor.assumeIsolated {
                     self.lastSent = sent
                     // A `set` waiting to be sent has already put its own value in `cached`.
-                    if let reported, self.pending?.volume == nil { self.cached = reported }
+                    if let reported, self.pending?.volume == nil {
+                        self.cached = reported
+                        self.onReport(reported)
+                    }
                     self.sending = false
                     self.sendNext()
                 }
