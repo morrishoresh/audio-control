@@ -79,29 +79,34 @@ enum Panel {
     static let valueFont = NSFont.systemFont(ofSize: 12)
 
     static let popupHeight: CGFloat = 20
-
-    /// Width of a pop-up button (see `drawPopup`) for `text` and/or `symbol`, with its text cut to fit `maxWidth`.
-    static func popupWidth(text: String?, symbol: NSImage?, maxWidth: CGFloat) -> CGFloat {
-        let symbolWidth: CGFloat = symbol == nil ? 0 : text == nil ? 16 : 20
-        let fixed: CGFloat = 10 + symbolWidth + 24
-        guard let text else { return fixed }
-        return fixed + min(textWidth(text, font: valueFont) + 2, max(0, maxWidth - fixed))
-    }
+    /// Every pop-up button in a list row has this width, whatever its value; longer values are cut short.
+    static let popupWidth: CGFloat = 160
 
     /// A pop-up button, shaped like `PillButton`: `symbol` and/or `text`, then a chevron (up when `open`), in a
     /// capsule filled with `fill`'s alpha.
-    static func drawPopup(text: String?, symbol: NSImage?, color: NSColor, open: Bool, fill alpha: CGFloat, in rect: NSRect) {
+    /// With `prominent`, outlined in the accent colour, with an accent ⌃⌄ for a chevron: for the main control of a card.
+    static func drawPopup(text: String?, symbol: NSImage?, color: NSColor, open: Bool, fill alpha: CGFloat, in rect: NSRect,
+                          prominent: Bool = false) {
         fill(alpha).set()
-        NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2).fill()
+        let capsule = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: rect.height / 2 - 0.5,
+                                   yRadius: rect.height / 2 - 0.5)
+        capsule.fill()
+        if prominent {
+            accent.setStroke()
+            capsule.lineWidth = 1
+            capsule.stroke()
+        }
+        let font = valueFont
         var x = rect.minX + 10
         if let symbol {
             drawCentered(symbol, in: NSRect(x: x, y: rect.minY, width: 16, height: rect.height))
             x += text == nil ? 16 : 20
         }
         if let text {
-            draw(text, font: valueFont, color: color, in: NSRect(x: x, y: rect.minY, width: rect.maxX - 24 - x, height: rect.height))
+            draw(text, font: font, color: color, in: NSRect(x: x, y: rect.minY, width: rect.maxX - 28 - x, height: rect.height))
         }
-        if let chevron = Panel.symbol(open ? "chevron.up" : "chevron.down", size: 8, color: .secondaryLabelColor) {
+        let chevronName = prominent ? "chevron.up.chevron.down" : open ? "chevron.up" : "chevron.down"
+        if let chevron = Panel.symbol(chevronName, size: 8, color: prominent ? accent : .secondaryLabelColor) {
             drawCentered(chevron, in: NSRect(x: rect.maxX - 18, y: rect.minY, width: 10, height: rect.height))
         }
     }
@@ -271,7 +276,7 @@ final class MeterRow: PanelRow {
         self.device = device
         self.level = level
         self.state = state
-        super.init(height: 72)
+        super.init(height: 78)
         useTarget.isHidden = true
         addSubview(useTarget)
         updateAccessibility()
@@ -279,8 +284,8 @@ final class MeterRow: PanelRow {
 
     override func layout() {
         super.layout()
-        let width = useTarget.naturalWidth
-        useTarget.frame = NSRect(x: content.maxX - width, y: 41 - 11, width: width, height: 22)
+        let width = PillButton.width
+        useTarget.frame = NSRect(x: content.maxX - width, y: columnTop + Panel.popupHeight + 8, width: width, height: 22)
     }
 
     override func accessibilityRole() -> NSAccessibility.Role? { onClick == nil ? .group : .button }
@@ -336,7 +341,9 @@ final class MeterRow: PanelRow {
         }
     }
 
-    private var face: NSRect { NSRect(x: content.minX, y: 6, width: 132, height: 58) }
+    private var face: NSRect { NSRect(x: content.minX, y: (bounds.height - 54) / 2, width: 116, height: 54) }
+    /// Top of the pop-up and Use Target beside the meter, centered on it as one column.
+    private var columnTop: CGFloat { face.midY - (Panel.popupHeight + 8 + 22) / 2 }
 
     override var highlightsRow: Bool { onClick == nil }
 
@@ -381,34 +388,42 @@ final class MeterRow: PanelRow {
             context.restoreGState()
         }
 
-        let x = face.maxX + 14
-        Panel.draw("Current device", font: .systemFont(ofSize: 11), color: .secondaryLabelColor,
-                   in: NSRect(x: x, y: 17, width: content.maxX - x, height: 14))
-
-        // The device's name, followed by a green check or an orange warning for whether it is the target. With
-        // `onClick`, the name is a pop-up button that opens the list of devices.
-        let font = NSFont.systemFont(ofSize: 13, weight: .medium)
-        let symbol: (name: String, color: NSColor)? = switch state {
-        case .none: nil
-        case .matching: ("checkmark.circle.fill", .systemGreen)
-        case .different: ("exclamationmark.triangle.fill", .systemOrange)
-        }
-        let symbolWidth: CGFloat = (symbol == nil ? 0 : 20) + (hasTarget ? useTarget.naturalWidth + 8 : 0)
+        // Beside the meter: the device's name (with `onClick`, a prominent pop-up button that opens the list of
+        // devices), and Use Target below it. Whether the device is the target is shown by the card's header icon.
+        let x = face.maxX + 12
+        let nameRect = NSRect(x: x, y: columnTop, width: content.maxX - x, height: Panel.popupHeight)
         let color: NSColor = level == nil && device == "No device" ? .tertiaryLabelColor : .labelColor
-        let nameEnd: CGFloat
         if onClick != nil {
-            let width = Panel.popupWidth(text: device, symbol: nil, maxWidth: content.maxX - x - symbolWidth)
-            let popup = NSRect(x: x - 10, y: 41 - Panel.popupHeight / 2, width: width, height: Panel.popupHeight)
-            Panel.drawPopup(text: device, symbol: nil, color: color, open: isOpen, fill: controlFill, in: popup)
-            nameEnd = popup.maxX
+            Panel.drawPopup(text: device, symbol: nil, color: color, open: isOpen, fill: controlFill, in: nameRect,
+                            prominent: true)
         } else {
-            let nameWidth = min(Panel.textWidth(device, font: font) + 2, content.maxX - x - symbolWidth)
-            Panel.draw(device, font: font, color: color, in: NSRect(x: x, y: 32, width: nameWidth, height: 18))
-            nameEnd = x + nameWidth
+            Panel.draw(device, font: Panel.valueFont, color: color, in: nameRect.insetBy(dx: 10, dy: 0))
         }
-        if let symbol, let glyph = Panel.symbol(symbol.name, size: 12, color: .white, background: symbol.color) {
-            Panel.drawCentered(glyph, in: NSRect(x: nameEnd + 4, y: 32, width: 16, height: 18))
+
+    }
+}
+
+/// A small heading inside a card, under a hairline unless it comes first, naming the group of rows below it.
+final class CaptionRow: PanelRow {
+    private let title: String
+    private let hairline: Bool
+
+    init(_ title: String, hairline: Bool = true) {
+        self.title = title
+        self.hairline = hairline
+        super.init(height: hairline ? 30 : 22)
+        setAccessibilityLabel(title)
+    }
+
+    override func accessibilityRole() -> NSAccessibility.Role? { .staticText }
+
+    override func drawContent() {
+        if hairline {
+            Panel.fill(0.12).set()
+            NSRect(x: content.minX, y: 6, width: content.width, height: 0.5).fill()
         }
+        Panel.draw(title.uppercased(), font: .systemFont(ofSize: 10, weight: .semibold), color: .secondaryLabelColor,
+                   in: NSRect(x: content.minX, y: bounds.height - 17, width: content.width, height: 14))
     }
 }
 
@@ -430,11 +445,11 @@ final class NoteRow: PanelRow {
     override func layout() {
         super.layout()
         guard let button else { return }
-        button.frame = NSRect(x: content.maxX - button.naturalWidth, y: 4, width: button.naturalWidth, height: 22)
+        button.frame = NSRect(x: content.maxX - PillButton.width, y: 4, width: PillButton.width, height: 22)
     }
 
     override func drawContent() {
-        let right = button.map { content.maxX - $0.naturalWidth - 8 } ?? content.maxX
+        let right = button == nil ? content.maxX : content.maxX - PillButton.width - 8
         Panel.draw(text, font: .systemFont(ofSize: 11), color: .secondaryLabelColor,
                    in: NSRect(x: content.minX, y: 0, width: right - content.minX, height: bounds.height))
     }
@@ -447,10 +462,16 @@ final class SectionRow: PanelRow {
     private let title: String
     private let subtitle: String?
     private let button: PillButton?
+    /// SF Symbol drawn before the title.
+    private let symbol: String?
+    var symbolColor: NSColor = Panel.accent {
+        didSet { needsDisplay = true }
+    }
 
-    init(_ title: String, subtitle: String? = nil, button: PillButton? = nil) {
+    init(_ title: String, subtitle: String? = nil, symbol: String? = nil, button: PillButton? = nil) {
         self.title = title
         self.subtitle = subtitle
+        self.symbol = symbol
         self.button = button
         super.init(height: subtitle == nil ? 28 : 40)
         if let button { addSubview(button) }
@@ -462,16 +483,21 @@ final class SectionRow: PanelRow {
     override func layout() {
         super.layout()
         guard let button else { return }
-        button.frame = NSRect(x: content.maxX - button.naturalWidth, y: 10, width: button.naturalWidth, height: 22)
+        button.frame = NSRect(x: content.maxX - PillButton.width, y: 10, width: PillButton.width, height: 22)
     }
 
     override func drawContent() {
-        let right = button.map { content.maxX - $0.naturalWidth - 8 } ?? content.maxX
-        Panel.draw(title, font: .systemFont(ofSize: 12, weight: .semibold), color: .labelColor,
-                   in: NSRect(x: content.minX, y: 8, width: right - content.minX, height: 16))
+        let right = button == nil ? content.maxX : content.maxX - PillButton.width - 8
+        var left = content.minX
+        if let symbol, let glyph = Panel.symbol(symbol, size: 11, color: symbolColor) {
+            Panel.drawCentered(glyph, in: NSRect(x: left, y: 8, width: 16, height: 16))
+            left += 22
+        }
+        Panel.draw(title, font: .systemFont(ofSize: 13, weight: .bold), color: .labelColor,
+                   in: NSRect(x: left, y: 8, width: right - left, height: 16))
         if let subtitle {
             Panel.draw(subtitle, font: .systemFont(ofSize: 11), color: .secondaryLabelColor,
-                       in: NSRect(x: content.minX, y: 23, width: right - content.minX, height: 14))
+                       in: NSRect(x: left, y: 23, width: right - left, height: 14))
         }
     }
 }
@@ -501,12 +527,11 @@ final class ValueRow: PanelRow {
 
     /// The title, and the value as a pop-up button on the right.
     override func drawContent() {
-        let titleWidth = min(content.width * 0.45, Panel.textWidth(title, font: Panel.titleFont) + 4)
+        let popup = NSRect(x: content.maxX - Panel.popupWidth, y: bounds.midY - Panel.popupHeight / 2,
+                           width: Panel.popupWidth, height: Panel.popupHeight)
         Panel.draw(title, font: Panel.titleFont, color: .labelColor,
-                   in: NSRect(x: content.minX, y: 0, width: titleWidth, height: bounds.height))
+                   in: NSRect(x: content.minX, y: 0, width: popup.minX - 10 - content.minX, height: bounds.height))
         let text = symbol == nil ? value : nil
-        let width = Panel.popupWidth(text: text, symbol: symbol, maxWidth: content.maxX - content.minX - titleWidth - 10)
-        let popup = NSRect(x: content.maxX - width, y: bounds.midY - Panel.popupHeight / 2, width: width, height: Panel.popupHeight)
         Panel.drawPopup(text: text, symbol: symbol, color: warning ? .systemRed : .labelColor, open: open,
                         fill: controlFill, in: popup)
     }
@@ -671,8 +696,8 @@ final class ButtonsRow: PanelRow {
         super.layout()
         var x = content.maxX
         for button in buttons.reversed() {
-            x -= button.naturalWidth
-            button.frame = NSRect(x: x, y: 6, width: button.naturalWidth, height: 22)
+            x -= PillButton.width
+            button.frame = NSRect(x: x, y: 6, width: PillButton.width, height: 22)
             x -= 8
         }
     }
@@ -701,12 +726,13 @@ final class PillButton: PressableView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    var naturalWidth: CGFloat { Panel.textWidth(title, font: Self.font) + 22 }
+    /// Every pill button has this width, whatever its title; longer titles are cut short.
+    static let width: CGFloat = 104
 
     override func draw(_ dirtyRect: NSRect) {
         Panel.fill(isPressed ? 0.2 : isHovered && isEnabled ? 0.14 : 0.08).set()
         NSBezierPath(roundedRect: bounds, xRadius: bounds.height / 2, yRadius: bounds.height / 2).fill()
-        Panel.draw(title, font: Self.font, color: .labelColor, in: bounds, alignment: .center)
+        Panel.draw(title, font: Self.font, color: .labelColor, in: bounds.insetBy(dx: 8, dy: 0), alignment: .center)
     }
 }
 

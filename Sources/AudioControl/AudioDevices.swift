@@ -10,6 +10,8 @@ enum Direction: CaseIterable {
     case output
     case input
 
+    var other: Direction { self == .output ? .input : .output }
+
     var label: String {
         switch self {
         case .output: "Output"

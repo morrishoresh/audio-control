@@ -9,9 +9,9 @@ On launch and on every wake from sleep:
 
 A target that is not connected is left alone. Retries for 20 s to catch Bluetooth devices that reconnect late.
 
-Each of the Output and Input cards shows the current device with a meter of its volume. Dragging the needle sets the volume; clicking elsewhere on the row lists the connected devices, and picking one makes it the current device (for output, also the sound effects output). With a target device set, a Use Target button beside the name (dimmed when the target is current or not connected) switches that card's direction to the target (with its target volume, if set), leaving the other direction as it is. A target device, or an app's Input setting, can switch it again later.
+The Current Output and Current Input cards show the current device with a meter of its volume; the Output Settings and Input Settings cards below them hold the target device, its volume and Auto-switch devices. Dragging the needle sets the volume; clicking elsewhere on the row lists the connected devices, and picking one makes it the current device (for output, also the sound effects output). The other direction stays as it is: for 3 s, a change to it is undone (macOS moves AirPods' input along with their output, and the other way round). With a target device set, the card's speaker or microphone icon is green when the current device is the target and yellow when it is not; a Use Target button below the name (dimmed when the target is current or not connected) that switches that card's direction to the target (with its target volume, if set), leaving the other direction as it is. A target device, or an app's Input setting, can switch it again later.
 
-macOS makes some devices the current one as they connect (AirPods, for example, take over the output and the microphone). Switch on connect, in the Output and Input cards, has a switch per device (connected ones, and blocked ones that are not connected); all are on by default. The target device's switch stays on: it cannot be blocked, and choosing a blocked device as the target unblocks it. For a device switched off, macOS switching to it within 3 s of its connecting is undone: the current device goes back to the one before. The target device, and the device an app's Input setting asks for, still switch; so does a device picked in the menu.
+macOS makes some devices the current one as they connect (AirPods, for example, take over the output and the microphone). Auto-switch devices, under When a device connects in the Output Settings and Input Settings cards, has a switch per device (connected ones, and blocked ones that are not connected); all are on by default. The target device's switch stays on: it cannot be blocked, and choosing a blocked device as the target unblocks it. For a device switched off, macOS switching to it within 3 s of its connecting is undone: the current device goes back to the one before. The target device, and the device an app's Input setting asks for, still switch; so does a device picked in the menu.
 
 ### Per-app settings
 
@@ -39,7 +39,7 @@ macOS has no per-app input selection, so Input switches the system default input
 ## Use
 
 1. Open `/Applications/AudioControl.app` (speaker icon in the menu bar).
-2. Target Devices -> Output device / Input device -> pick the devices; turn on Set output volume / Set input volume and pick the levels (off = "Don't Change").
+2. Current Output / Current Input: change the current device from its pop-up. Output Settings / Input Settings: under Target · set at launch and wake, pick the Device and turn on Set volume to pick a level (off = "Don't Change"); Apply Now, below these cards, applies both targets and their volumes at once; under When a device connects, Auto-switch devices sets which devices may take over as they connect.
 3. Apps -> click an app -> set Volume, Output, Input.
 4. Turn on Launch at Login.
 

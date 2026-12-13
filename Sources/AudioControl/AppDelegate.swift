@@ -32,6 +32,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var menuIsOpen = false
     /// The current-device rows of the open menu, kept across rebuilds so the needles do not swing up again.
     private var meterRows: [Direction: MeterRow] = [:]
+    /// Headers of the Current Output and Current Input cards, whose icons show whether the device is the target.
+    private var currentHeaders: [Direction: SectionRow] = [:]
     /// Music's slider in the open menu, re-read every second so changes made elsewhere (volume keys) show up.
     private weak var musicSlider: SliderControl?
     /// Refreshes the meters and Music's slider while the menu is open.
@@ -310,22 +312,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         musicSlider = nil
 
         // A card per direction: the current device, then the target device and volume.
+        // A card per direction for what is current now: the device, its volume, and whether it is the target.
         for direction in Direction.allCases {
             let meter = meterRows[direction] ?? makeMeterRow(direction)
             meterRows[direction] = meter
             meter.isOpen = expanded.contains(currentKey(direction))
-            var rows: [PanelRow] = [SectionRow(direction.label), meter]
+            let symbol = direction == .output ? "speaker.wave.2.fill" : "mic.fill"
+            let header = SectionRow("Current \(direction.label)", symbol: symbol)
+            currentHeaders[direction] = header
+            updateHeader(direction)
+            var rows: [PanelRow] = [header, meter]
             addCurrentDeviceChoices(to: &rows, direction)
-            addConnectSwitchRows(to: &rows, direction)
-            addTargetRows(to: &rows, direction)
             addCard(rows, to: menu)
         }
+        // Then a card per direction for its settings: a group per occasion, launch and wake, then a device connecting.
+        for direction in Direction.allCases {
+            var rows: [PanelRow] = [SectionRow("\(direction.label) Settings", symbol: "slider.horizontal.3")]
+            rows.append(CaptionRow("Target · set at launch and wake", hairline: false))
+            addTargetRows(to: &rows, direction)
+            rows.append(CaptionRow("When a device connects"))
+            addConnectSwitchRows(to: &rows, direction)
+            addCard(rows, to: menu)
+        }
+        // Both targets at once, with their volumes, retrying for late Bluetooth devices as at launch and wake.
         let apply = PillButton("Apply Now")
         apply.isEnabled = Direction.allCases.contains { direction in
             AudioDevices.devices(direction).contains { $0.uid == targetUID(direction) }
         }
         apply.onClick = { [weak self] in self?.applyWithRetry() }
-        menu.addItem(NoteRow("Targets are applied at launch and on wake.", button: apply).menuItem())
+        menu.addItem(NoteRow("Apply both targets and their volumes now.", button: apply).menuItem())
         menu.addItem(SpacerRow().menuItem())
         
         let resetAll = PillButton("Reset All Apps")
@@ -383,6 +398,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         row.canUseTarget = canUseTarget(direction)
         row.onUseTarget = { [weak self] in
             guard let self else { return }
+            self.connectGuard.hold(direction.other)
             _ = self.apply(direction)
             self.updateIcon()
             self.updateMeters()
@@ -418,8 +434,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Makes `device` the default device; for output, also the sound effects output, as applying a target does.
     /// A target or an app's Input setting can switch it again later (on wake, or when a capture starts or ends).
     private func setCurrentDevice(_ device: AudioDevice, _ direction: Direction) {
-        // A device that has just connected stays when chosen here.
+        // A device that has just connected stays when chosen here; the other direction stays as it is.
         connectGuard.accept(device.id, direction)
+        connectGuard.hold(direction.other)
         if AudioDevices.defaultDeviceID(direction) != device.id, !AudioDevices.setDefault(device.id, direction) {
             log.error("Failed to set default \(direction.label, privacy: .public) to \(device.name, privacy: .public)")
         }
@@ -445,6 +462,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             row.hasTarget = targetUID(direction) != nil
             row.canUseTarget = canUseTarget(direction)
         }
+        Direction.allCases.forEach(updateHeader)
+    }
+
+    /// Green when the current device is the target, yellow when it is not, plain with no target.
+    private func updateHeader(_ direction: Direction) {
+        guard let header = currentHeaders[direction] else { return }
+        switch currentDevice(direction).state {
+        case .none:
+            header.symbolColor = .secondaryLabelColor
+            header.toolTip = "No target device set"
+        case .matching:
+            header.symbolColor = .systemGreen
+            header.toolTip = "The current device is the target"
+        case .different:
+            header.symbolColor = .systemYellow
+            header.toolTip = "The current device is not the target"
+        }
     }
 
     /// Whether Use Target would switch: the target is connected and not current, and for input no app's Input
@@ -455,7 +489,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return direction == .output || router.inputOverrideUID == nil
     }
 
-    /// Switch on connect, with a switch per device when open: the connected devices, then blocked ones that are not
+    /// Auto-switch devices, with a switch per device when open: the connected devices, then blocked ones that are not
     /// connected.
     private func addConnectSwitchRows(to rows: inout [PanelRow], _ direction: Direction) {
         let blocked = connectSwitchBlocked(direction)
@@ -465,7 +499,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let symbol = blocked.isEmpty
             ? Panel.symbol("checkmark.circle.fill", size: 12, color: .white, background: .systemGreen)
             : Panel.symbol("hand.raised.circle.fill", size: 12, color: .white, background: .systemOrange)
-        let header = ValueRow("Switch on connect", value: blocked.isEmpty ? "All devices" : "Not all devices",
+        let header = ValueRow("Auto-switch devices", value: blocked.isEmpty ? "All devices" : "Not all devices",
                               symbol: symbol, open: open)
         header.onClick = { [weak self] in self?.toggle(key) }
         rows.append(header)
@@ -505,7 +539,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let key = "target.\(direction.label)"
         let open = expanded.contains(key)
         let value = targetName(direction).map { connected ? $0 : "\($0) (not connected)" } ?? "None"
-        let device = ValueRow("Target device", value: value, warning: uid != nil && !connected, open: open)
+        let device = ValueRow("Device", value: value, warning: uid != nil && !connected, open: open)
         device.onClick = { [weak self] in self?.toggle(key) }
         rows.append(device)
         if open {
@@ -638,7 +672,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
 
-        let reset = PillButton("Reset \(name)")
+        let reset = PillButton("Reset")
         reset.isEnabled = settings != nil
         reset.onClick = { [weak self] in
             self?.resetApp(bundleID)
