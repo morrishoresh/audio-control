@@ -9,6 +9,10 @@ On launch and on every wake from sleep:
 
 A target that is not connected is left alone. Retries for 20 s to catch Bluetooth devices that reconnect late.
 
+Each of the Output and Input cards shows the current device with a meter of its volume. Dragging the needle sets the volume; clicking elsewhere on the row lists the connected devices, and picking one makes it the current device (for output, also the sound effects output). With a target device set, a Use Target button beside the name (dimmed when the target is current or not connected) switches that card's direction to the target (with its target volume, if set), leaving the other direction as it is. A target device, or an app's Input setting, can switch it again later.
+
+macOS makes some devices the current one as they connect (AirPods, for example, take over the output and the microphone). Switch on connect, in the Output and Input cards, has a switch per device (connected ones, and blocked ones that are not connected); all are on by default. The target device's switch stays on: it cannot be blocked, and choosing a blocked device as the target unblocks it. For a device switched off, macOS switching to it within 3 s of its connecting is undone: the current device goes back to the one before. The target device, and the device an app's Input setting asks for, still switch; so does a device picked in the menu.
+
 ### Per-app settings
 
 The Apps section lists every running app that uses audio. Each app has:
@@ -21,7 +25,7 @@ Volume and Output use Core Audio process taps: the app's audio is muted at the s
 
 Music is the exception for Volume: its slider works like Music's own volume slider, over AppleScript. While Music plays to AirPlay (which bypasses Core Audio) it sets the selected receivers' volume, otherwise Music's player volume. Receivers that ignore AirPlay volume but accept Denon/Marantz network control (TCP port 23) are set directly, with 100% at the receiver's volume limit; this needs the Local Network permission. Requires the Automation permission for Music; reset restores the volume Music had before the first change.
 
-While Music is playing, the volume keys change Music's volume (1% per press, the same volume as its slider) instead of the system volume, and show the new level in a volume indicator at the top right of the screen, like the system one. This needs the Accessibility permission (System Settings > Privacy & Security > Accessibility), which is asked for on first launch.
+While Music is playing, the volume keys change Music's volume (1% per press, the same volume as its slider) instead of the system volume, and show the new level in a volume indicator at the top right of the screen, like the system one. The indicator's slider can be dragged (or scrolled) to go on changing the volume with the mouse; the indicator stays while the pointer is over it. This needs the Accessibility permission (System Settings > Privacy & Security > Accessibility), which is asked for on first launch.
 
 macOS has no per-app input selection, so Input switches the system default input while the app captures. The most recently started capture wins. When no app with an Input setting is capturing, the default input returns to Target Input Device, or to the device it was before. Apps that pick their own microphone instead of following the system default are not affected.
 

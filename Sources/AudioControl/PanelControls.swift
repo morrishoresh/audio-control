@@ -77,6 +77,34 @@ enum Panel {
 
     static let titleFont = NSFont.systemFont(ofSize: 13)
     static let valueFont = NSFont.systemFont(ofSize: 12)
+
+    static let popupHeight: CGFloat = 20
+
+    /// Width of a pop-up button (see `drawPopup`) for `text` and/or `symbol`, with its text cut to fit `maxWidth`.
+    static func popupWidth(text: String?, symbol: NSImage?, maxWidth: CGFloat) -> CGFloat {
+        let symbolWidth: CGFloat = symbol == nil ? 0 : text == nil ? 16 : 20
+        let fixed: CGFloat = 10 + symbolWidth + 24
+        guard let text else { return fixed }
+        return fixed + min(textWidth(text, font: valueFont) + 2, max(0, maxWidth - fixed))
+    }
+
+    /// A pop-up button, shaped like `PillButton`: `symbol` and/or `text`, then a chevron (up when `open`), in a
+    /// capsule filled with `fill`'s alpha.
+    static func drawPopup(text: String?, symbol: NSImage?, color: NSColor, open: Bool, fill alpha: CGFloat, in rect: NSRect) {
+        fill(alpha).set()
+        NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2).fill()
+        var x = rect.minX + 10
+        if let symbol {
+            drawCentered(symbol, in: NSRect(x: x, y: rect.minY, width: 16, height: rect.height))
+            x += text == nil ? 16 : 20
+        }
+        if let text {
+            draw(text, font: valueFont, color: color, in: NSRect(x: x, y: rect.minY, width: rect.maxX - 24 - x, height: rect.height))
+        }
+        if let chevron = Panel.symbol(open ? "chevron.up" : "chevron.down", size: 8, color: .secondaryLabelColor) {
+            drawCentered(chevron, in: NSRect(x: rect.maxX - 18, y: rect.minY, width: 10, height: rect.height))
+        }
+    }
 }
 
 /// A view that tracks hover and press and calls `onClick` on a release inside.
@@ -84,6 +112,9 @@ class PressableView: NSView {
     var onClick: (() -> Void)?
     var isEnabled = true { didSet { alphaValue = isEnabled ? 1 : 0.45; needsDisplay = true } }
     private(set) var isPressed = false
+
+    /// Fill alpha of a control drawn in the view: darker under the pointer and when pressed, as `PillButton`.
+    var controlFill: CGFloat { isPressed ? 0.2 : isHovered && isEnabled ? 0.14 : 0.08 }
 
     /// Whether the pointer is over the view, checked at drawing time: menus can send a mouse-entered without
     /// a matching exited while rows are laid out, which left rows highlighted.
@@ -128,7 +159,7 @@ class PressableView: NSView {
     }
 }
 
-/// A full-width menu row. Clickable rows highlight under the pointer.
+/// A full-width menu row. Clickable rows highlight under the pointer, unless they draw a control that does.
 class PanelRow: PressableView {
     var indent = 0
     /// Part of a card: rows of a section share one rounded background; the first rounds its top corners and
@@ -158,12 +189,15 @@ class PanelRow: PressableView {
             Panel.roundedPath(bounds.insetBy(dx: Panel.inset, dy: 0), radius: Panel.cardRadius,
                               top: cardTop, bottom: cardBottom).fill()
         }
-        if onClick != nil, isEnabled, isHovered || isPressed {
+        if highlightsRow, onClick != nil, isEnabled, isHovered || isPressed {
             Panel.fill(isPressed ? 0.12 : 0.07).set()
             NSBezierPath(roundedRect: bounds.insetBy(dx: Panel.inset + 4, dy: 1), xRadius: 6, yRadius: 6).fill()
         }
         drawContent()
     }
+
+    /// False for rows that draw a pop-up or disclosure button, which shows hover and press itself.
+    var highlightsRow: Bool { true }
 
     func drawContent() {}
 
@@ -173,17 +207,20 @@ class PanelRow: PressableView {
         return item
     }
 
-    /// Chevron at the right edge: down when open.
+    /// Disclosure button at the right edge: a round button with a chevron, down when open.
     func drawChevron(open: Bool) {
-        guard let glyph = Panel.symbol(open ? "chevron.down" : "chevron.right", size: 9, color: .tertiaryLabelColor) else { return }
-        Panel.drawCentered(glyph, in: NSRect(x: content.maxX - 10, y: 0, width: 10, height: bounds.height))
+        let circle = NSRect(x: content.maxX - 20, y: bounds.midY - 10, width: 20, height: 20)
+        Panel.fill(controlFill).set()
+        NSBezierPath(ovalIn: circle).fill()
+        guard let glyph = Panel.symbol(open ? "chevron.down" : "chevron.right", size: 9, color: .secondaryLabelColor) else { return }
+        Panel.drawCentered(glyph, in: circle)
     }
 }
 
 // MARK: - Current device
 
 /// The current device of one direction: a meter showing its volume, its name, and whether it is the target.
-/// Dragging the needle sets the volume.
+/// Dragging the needle sets the volume; clicking elsewhere on the row opens the list of devices to switch to.
 final class MeterRow: PanelRow {
     enum TargetState: Equatable {
         /// No target device configured.
@@ -205,6 +242,29 @@ final class MeterRow: PanelRow {
     /// Called with the new level (0...1) while the needle is dragged.
     var onDrag: ((CGFloat) -> Void)?
     private var dragging = false
+    /// Switches this direction to its target; shown while `hasTarget`, enabled while `canUseTarget`.
+    private let useTarget = PillButton("Use Target")
+    var onUseTarget: (() -> Void)? {
+        didSet { useTarget.onClick = onUseTarget }
+    }
+    /// Whether a target device is set.
+    var hasTarget = false {
+        didSet {
+            useTarget.isHidden = !hasTarget
+            needsDisplay = true
+        }
+    }
+    /// Whether the target is connected and not the current device.
+    var canUseTarget = false {
+        didSet { useTarget.isEnabled = canUseTarget }
+    }
+    /// Whether the list of devices below is open; shown by the chevron.
+    var isOpen = false {
+        didSet {
+            setAccessibilityExpanded(isOpen)
+            needsDisplay = true
+        }
+    }
 
     init(caption: String, device: String, level: CGFloat?, state: TargetState) {
         self.caption = caption
@@ -212,10 +272,18 @@ final class MeterRow: PanelRow {
         self.level = level
         self.state = state
         super.init(height: 72)
+        useTarget.isHidden = true
+        addSubview(useTarget)
         updateAccessibility()
     }
 
-    override func accessibilityRole() -> NSAccessibility.Role? { .group }
+    override func layout() {
+        super.layout()
+        let width = useTarget.naturalWidth
+        useTarget.frame = NSRect(x: content.maxX - width, y: 41 - 11, width: width, height: 22)
+    }
+
+    override func accessibilityRole() -> NSAccessibility.Role? { onClick == nil ? .group : .button }
 
     func update(device: String, level: CGFloat?, state: TargetState) {
         self.device = device
@@ -270,6 +338,8 @@ final class MeterRow: PanelRow {
 
     private var face: NSRect { NSRect(x: content.minX, y: 6, width: 132, height: 58) }
 
+    override var highlightsRow: Bool { onClick == nil }
+
     override func mouseDown(with event: NSEvent) {
         guard level != nil, onDrag != nil, face.contains(convert(event.locationInWindow, from: nil)) else {
             return super.mouseDown(with: event)
@@ -315,18 +385,29 @@ final class MeterRow: PanelRow {
         Panel.draw("Current device", font: .systemFont(ofSize: 11), color: .secondaryLabelColor,
                    in: NSRect(x: x, y: 17, width: content.maxX - x, height: 14))
 
-        // The device's name, followed by a green check or an orange warning for whether it is the target.
+        // The device's name, followed by a green check or an orange warning for whether it is the target. With
+        // `onClick`, the name is a pop-up button that opens the list of devices.
         let font = NSFont.systemFont(ofSize: 13, weight: .medium)
         let symbol: (name: String, color: NSColor)? = switch state {
         case .none: nil
         case .matching: ("checkmark.circle.fill", .systemGreen)
         case .different: ("exclamationmark.triangle.fill", .systemOrange)
         }
-        let nameWidth = min(Panel.textWidth(device, font: font) + 2, content.maxX - x - (symbol == nil ? 0 : 20))
-        Panel.draw(device, font: font, color: level == nil && device == "No device" ? .tertiaryLabelColor : .labelColor,
-                   in: NSRect(x: x, y: 32, width: nameWidth, height: 18))
+        let symbolWidth: CGFloat = (symbol == nil ? 0 : 20) + (hasTarget ? useTarget.naturalWidth + 8 : 0)
+        let color: NSColor = level == nil && device == "No device" ? .tertiaryLabelColor : .labelColor
+        let nameEnd: CGFloat
+        if onClick != nil {
+            let width = Panel.popupWidth(text: device, symbol: nil, maxWidth: content.maxX - x - symbolWidth)
+            let popup = NSRect(x: x - 10, y: 41 - Panel.popupHeight / 2, width: width, height: Panel.popupHeight)
+            Panel.drawPopup(text: device, symbol: nil, color: color, open: isOpen, fill: controlFill, in: popup)
+            nameEnd = popup.maxX
+        } else {
+            let nameWidth = min(Panel.textWidth(device, font: font) + 2, content.maxX - x - symbolWidth)
+            Panel.draw(device, font: font, color: color, in: NSRect(x: x, y: 32, width: nameWidth, height: 18))
+            nameEnd = x + nameWidth
+        }
         if let symbol, let glyph = Panel.symbol(symbol.name, size: 12, color: .white, background: symbol.color) {
-            Panel.drawCentered(glyph, in: NSRect(x: x + nameWidth + 4, y: 32, width: 16, height: 18))
+            Panel.drawCentered(glyph, in: NSRect(x: nameEnd + 4, y: 32, width: 16, height: 18))
         }
     }
 }
@@ -399,27 +480,35 @@ final class SectionRow: PanelRow {
 final class ValueRow: PanelRow {
     private let title: String
     private let value: String
+    /// Shown in place of `value` when set; `value` is then only the accessibility value.
+    private let symbol: NSImage?
     private let warning: Bool
     private let open: Bool
 
-    init(_ title: String, value: String, warning: Bool = false, open: Bool, indent: Int = 0) {
+    init(_ title: String, value: String, symbol: NSImage? = nil, warning: Bool = false, open: Bool, indent: Int = 0) {
         self.title = title
         self.value = value
+        self.symbol = symbol
         self.warning = warning
         self.open = open
         super.init(height: 28, indent: indent)
         setAccessibilityLabel("\(title): \(value)")
         setAccessibilityExpanded(open)
+        if symbol != nil { toolTip = value }
     }
 
+    override var highlightsRow: Bool { false }
+
+    /// The title, and the value as a pop-up button on the right.
     override func drawContent() {
         let titleWidth = min(content.width * 0.45, Panel.textWidth(title, font: Panel.titleFont) + 4)
         Panel.draw(title, font: Panel.titleFont, color: .labelColor,
                    in: NSRect(x: content.minX, y: 0, width: titleWidth, height: bounds.height))
-        let valueX = content.minX + titleWidth + 10
-        Panel.draw(value, font: Panel.valueFont, color: warning ? .systemRed : .secondaryLabelColor,
-                   in: NSRect(x: valueX, y: 0, width: content.maxX - 16 - valueX, height: bounds.height), alignment: .right)
-        drawChevron(open: open)
+        let text = symbol == nil ? value : nil
+        let width = Panel.popupWidth(text: text, symbol: symbol, maxWidth: content.maxX - content.minX - titleWidth - 10)
+        let popup = NSRect(x: content.maxX - width, y: bounds.midY - Panel.popupHeight / 2, width: width, height: Panel.popupHeight)
+        Panel.drawPopup(text: text, symbol: symbol, color: warning ? .systemRed : .labelColor, open: open,
+                        fill: controlFill, in: popup)
     }
 }
 
@@ -545,6 +634,8 @@ final class AppRow: PanelRow {
         setAccessibilityExpanded(open)
     }
 
+    override var highlightsRow: Bool { false }
+
     override func drawContent() {
         icon?.draw(in: NSRect(x: content.minX, y: bounds.midY - 9, width: 18, height: 18),
                    from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
@@ -558,7 +649,7 @@ final class AppRow: PanelRow {
         if let summary {
             let x = nameX + nameWidth + 20
             Panel.draw(summary, font: .systemFont(ofSize: 11), color: Panel.accent,
-                       in: NSRect(x: x, y: 0, width: content.maxX - 16 - x, height: bounds.height), alignment: .right)
+                       in: NSRect(x: x, y: 0, width: content.maxX - 28 - x, height: bounds.height), alignment: .right)
         }
         drawChevron(open: open)
     }
@@ -627,6 +718,7 @@ final class SliderControl: PressableView {
     var onChange: ((Int) -> Void)?
     var onCommit: ((Int) -> Void)?
     private var dragging = false
+    var isDragging: Bool { dragging }
 
     init(percent: Int, range: ClosedRange<Int> = 0...100, step: Int = 1, label: String) {
         self.percent = percent

@@ -1,7 +1,8 @@
 import AppKit
 
 /// On-screen volume indicator like the one macOS shows for the volume keys: a panel at the top right of the screen
-/// with a title, a speaker icon and the menu's slider. Shown by `show`, fades out after a moment without changes.
+/// with a title, a speaker icon and the menu's slider. Shown by `show`, fades out after a moment without changes,
+/// but not while the pointer is over it: its slider can be dragged to go on changing the volume.
 @MainActor
 final class VolumeHUD {
     private static let size = NSSize(width: 260, height: 66)
@@ -16,6 +17,8 @@ final class VolumeHUD {
     private var hideTimer: Timer?
 
     var isVisible: Bool { hideTimer != nil }
+    /// Called with the new level while the slider is dragged or scrolled.
+    var onChange: ((Int) -> Void)?
     /// Title of a `show` that had no level yet, and when it was asked for; shown by the next `update`.
     private var waiting: (title: String, since: Date)?
 
@@ -33,9 +36,22 @@ final class VolumeHUD {
         position(panel)
         panel.animator().alphaValue = 1
         panel.orderFrontRegardless()
+        restartHideTimer()
+    }
+
+    private func restartHideTimer() {
         hideTimer?.invalidate()
         hideTimer = Timer.scheduledTimer(withTimeInterval: Self.visibleFor, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated { self?.hide() }
+            MainActor.assumeIsolated { self?.hideUnlessInUse() }
+        }
+    }
+
+    /// Stays while the slider is dragged or the pointer is over the panel, and looks again after the same delay.
+    private func hideUnlessInUse() {
+        if let panel, slider.isDragging || NSMouseInRect(NSEvent.mouseLocation, panel.frame, false) {
+            restartHideTimer()
+        } else {
+            hide()
         }
     }
 
@@ -90,7 +106,8 @@ final class VolumeHUD {
         )
         panel.level = .statusBar
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-        panel.ignoresMouseEvents = true
+        // Non-activating: dragging the slider leaves the frontmost app frontmost.
+        panel.ignoresMouseEvents = false
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
@@ -101,6 +118,12 @@ final class VolumeHUD {
         titleField.font = Panel.titleFont
         titleField.textColor = .labelColor
         icon.imageAlignment = .alignLeft
+        slider.onChange = { [weak self] percent in
+            guard let self else { return }
+            self.setLevel(percent)
+            self.onChange?(percent)
+            self.restartHideTimer()
+        }
         for view in [titleField, icon, slider] {
             view.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(view)

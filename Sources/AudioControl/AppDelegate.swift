@@ -26,6 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let musicVolume = MusicVolume()
     private let volumeKeys = VolumeKeys()
     private let volumeHUD = VolumeHUD()
+    private let connectGuard = ConnectSwitchGuard()
     /// Open lists and apps in the menu, e.g. "target.Output", "app.<bundle ID>", "app.<bundle ID>.Input".
     private var expanded: Set<String> = []
     private var menuIsOpen = false
@@ -42,6 +43,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Volume percentage (10–100) applied to the target device, or nil to leave volume and mute unchanged.
     /// Defaults to nil. Stored as 0 for nil.
+    private func blockedKey(_ direction: Direction) -> String { "connectSwitchBlocked.\(direction.label)" }
+
+    /// Devices, by UID with their names, that macOS may not switch to as they connect. Empty by default.
+    private func connectSwitchBlocked(_ direction: Direction) -> [String: String] {
+        defaults.dictionary(forKey: blockedKey(direction)) as? [String: String] ?? [:]
+    }
+
+    private func setConnectSwitchBlocked(_ direction: Direction, _ device: AudioDevice, _ blocked: Bool) {
+        var all = connectSwitchBlocked(direction)
+        all[device.uid] = blocked ? device.name : nil
+        defaults.set(all, forKey: blockedKey(direction))
+    }
+
     private func targetVolume(_ direction: Direction) -> Int? {
         let stored = defaults.integer(forKey: volumeKey(direction))
         return stored == 0 ? nil : stored
@@ -71,9 +85,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         defaults.string(forKey: nameKey(direction))
     }
 
+    /// A target that was blocked from switching on connect is unblocked: the target always switches.
     private func setTarget(_ direction: Direction, uid: String?, name: String?) {
         defaults.set(uid, forKey: uidKey(direction))
         defaults.set(name, forKey: nameKey(direction))
+        if let uid, connectSwitchBlocked(direction)[uid] != nil {
+            var blocked = connectSwitchBlocked(direction)
+            blocked[uid] = nil
+            defaults.set(blocked, forKey: blockedKey(direction))
+        }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -92,8 +112,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSWorkspace.shared.notificationCenter.addObserver(
             self, selector: #selector(didWake), name: NSWorkspace.didWakeNotification, object: nil
         )
+        connectGuard.blocks = { [weak self] direction, uid in self?.connectSwitchBlocked(direction)[uid] != nil }
+        connectGuard.allowedUID = { [weak self] in self?.expectedUID($0) }
+        connectGuard.start()
         AudioDevices.observeChanges { [weak self] in
             MainActor.assumeIsolated {
+                self?.connectGuard.check()
                 self?.updateIcon()
                 self?.updateMeters()
                 self?.router.refresh()
@@ -118,6 +142,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             volumeHUD.show(title: "Music", percent: musicVolume.cached)
         }
         musicVolume.onReport = { [weak self] percent in self?.volumeHUD.update(percent: percent) }
+        // Dragging the indicator's slider after the keys works like Music's slider in the menu.
+        volumeHUD.onChange = { [weak self] percent in self?.setMusicVolume(name: "Music", percent) }
         // The tap can stop receiving events without being reported as disabled; recreating it recovers.
         playerState.onStartPlaying = { [weak self] bundleID in
             guard MusicVolume.handles(bundleID) else { return }
@@ -287,7 +313,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for direction in Direction.allCases {
             let meter = meterRows[direction] ?? makeMeterRow(direction)
             meterRows[direction] = meter
+            meter.isOpen = expanded.contains(currentKey(direction))
             var rows: [PanelRow] = [SectionRow(direction.label), meter]
+            addCurrentDeviceChoices(to: &rows, direction)
+            addConnectSwitchRows(to: &rows, direction)
             addTargetRows(to: &rows, direction)
             addCard(rows, to: menu)
         }
@@ -350,7 +379,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let current = currentDevice(direction)
         let row = MeterRow(caption: direction.label.uppercased(), device: current.name, level: current.level, state: current.state)
         row.onDrag = { [weak self] level in self?.setCurrentVolume(direction, level) }
+        row.hasTarget = targetUID(direction) != nil
+        row.canUseTarget = canUseTarget(direction)
+        row.onUseTarget = { [weak self] in
+            guard let self else { return }
+            _ = self.apply(direction)
+            self.updateIcon()
+            self.updateMeters()
+        }
+        row.onClick = { [weak self] in
+            guard let self else { return }
+            self.toggle(self.currentKey(direction))
+        }
         return row
+    }
+
+    private func currentKey(_ direction: Direction) -> String { "current.\(direction.label)" }
+
+    /// The devices to switch to, under the current device's row while its list is open.
+    private func addCurrentDeviceChoices(to rows: inout [PanelRow], _ direction: Direction) {
+        let key = currentKey(direction)
+        guard expanded.contains(key) else { return }
+        let currentID = AudioDevices.defaultDeviceID(direction)
+        for device in AudioDevices.devices(direction) {
+            let row = ChoiceRow(device.name, selected: device.id == currentID, indent: 1)
+            row.onClick = { [weak self] in
+                guard let self else { return }
+                self.setCurrentDevice(device, direction)
+                self.expanded.remove(key)
+                self.updateIcon()
+                self.updateMeters()
+                self.rebuildOpenMenu()
+            }
+            rows.append(row)
+        }
+    }
+
+    /// Makes `device` the default device; for output, also the sound effects output, as applying a target does.
+    /// A target or an app's Input setting can switch it again later (on wake, or when a capture starts or ends).
+    private func setCurrentDevice(_ device: AudioDevice, _ direction: Direction) {
+        // A device that has just connected stays when chosen here.
+        connectGuard.accept(device.id, direction)
+        if AudioDevices.defaultDeviceID(direction) != device.id, !AudioDevices.setDefault(device.id, direction) {
+            log.error("Failed to set default \(direction.label, privacy: .public) to \(device.name, privacy: .public)")
+        }
+        if direction == .output, AudioDevices.systemOutputDeviceID() != device.id, !AudioDevices.setSystemOutput(device.id) {
+            log.error("Failed to set sound effects output to \(device.name, privacy: .public)")
+        }
+        log.info("\(direction.label, privacy: .public) switched to \(device.name, privacy: .public) from the menu")
     }
 
     /// Sets the current device's volume from its dragged meter, unmuting it.
@@ -366,6 +442,56 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for (direction, row) in meterRows {
             let current = currentDevice(direction)
             row.update(device: current.name, level: current.level, state: current.state)
+            row.hasTarget = targetUID(direction) != nil
+            row.canUseTarget = canUseTarget(direction)
+        }
+    }
+
+    /// Whether Use Target would switch: the target is connected and not current, and for input no app's Input
+    /// setting holds the default input.
+    private func canUseTarget(_ direction: Direction) -> Bool {
+        guard let uid = targetUID(direction), AudioDevices.defaultDeviceUID(direction) != uid,
+              AudioDevices.devices(direction).contains(where: { $0.uid == uid }) else { return false }
+        return direction == .output || router.inputOverrideUID == nil
+    }
+
+    /// Switch on connect, with a switch per device when open: the connected devices, then blocked ones that are not
+    /// connected.
+    private func addConnectSwitchRows(to rows: inout [PanelRow], _ direction: Direction) {
+        let blocked = connectSwitchBlocked(direction)
+        let key = "connect.\(direction.label)"
+        let open = expanded.contains(key)
+        // Names no device: a check when every device switches, a raised hand when some do not.
+        let symbol = blocked.isEmpty
+            ? Panel.symbol("checkmark.circle.fill", size: 12, color: .white, background: .systemGreen)
+            : Panel.symbol("hand.raised.circle.fill", size: 12, color: .white, background: .systemOrange)
+        let header = ValueRow("Switch on connect", value: blocked.isEmpty ? "All devices" : "Not all devices",
+                              symbol: symbol, open: open)
+        header.onClick = { [weak self] in self?.toggle(key) }
+        rows.append(header)
+        guard open else { return }
+        let connected = AudioDevices.devices(direction)
+        let disconnected = blocked
+            .filter { uid, _ in !connected.contains { $0.uid == uid } }
+            .map { AudioDevice(id: 0, uid: $0.key, name: $0.value) }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        let target = targetUID(direction)
+        for device in connected + disconnected {
+            // The target device always switches: it cannot be blocked.
+            guard device.uid != target else {
+                let row = SwitchRow(device.name, subtitle: "Target device, always switches", isOn: true, indent: 1)
+                row.isEnabled = false
+                rows.append(row)
+                continue
+            }
+            let isBlocked = blocked[device.uid] != nil
+            let isConnected = device.id != 0
+            let row = SwitchRow(device.name, subtitle: isConnected ? nil : "Not connected", isOn: !isBlocked, indent: 1)
+            row.onClick = { [weak self] in
+                self?.setConnectSwitchBlocked(direction, device, !isBlocked)
+                self?.rebuildOpenMenu()
+            }
+            rows.append(row)
         }
     }
 
