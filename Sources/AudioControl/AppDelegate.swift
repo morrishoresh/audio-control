@@ -583,19 +583,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func addAppRows(to rows: inout [PanelRow]) {
         let running = AudioProcesses.apps()
         let runningIDs = Set(running.map(\.bundleID))
-        var entries = running.map {
-            (
-                bundleID: $0.bundleID,
-                name: $0.name,
-                icon: $0.icon,
-                running: true,
-                playing: $0.isRunningOutput || playerState.isPlaying($0.bundleID)
-            )
+        var entries: [(bundleID: String, name: String, icon: NSImage?, running: Bool, playing: Bool,
+                       showOutput: Bool, showInput: Bool)] = []
+        for app in running {
+            let settings = router.settings[app.bundleID]
+            let playing = app.isRunningOutput || playerState.isPlaying(app.bundleID)
+            let showOutput = playing || settings?.hasOutputChange == true
+            let showInput = app.isRunningInput || settings?.inputUID != nil
+            // Apps not using audio are hidden, unless they have settings to show.
+            guard showOutput || showInput else { continue }
+            entries.append((app.bundleID, app.name, app.icon, true, playing, showOutput, showInput))
         }
         for (bundleID, settings) in router.settings.all where !runningIDs.contains(bundleID) {
             let icon = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
                 .map { NSWorkspace.shared.icon(forFile: $0.path) }
-            entries.append((bundleID, settings.name, icon, false, false))
+            entries.append((bundleID, settings.name, icon, false, false,
+                            settings.hasOutputChange, settings.inputUID != nil))
         }
         // Apps playing audio first; each group by name.
         entries.sort {
@@ -619,20 +622,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             row.onClick = { [weak self] in self?.toggle(key) }
             rows.append(row)
             if open {
-                addAppSettings(to: &rows, entry.bundleID, entry.name, settings, outputs: outputs, inputs: inputs)
+                addAppSettings(to: &rows, entry.bundleID, entry.name, settings, outputs: outputs, inputs: inputs,
+                               showOutput: entry.showOutput, showInput: entry.showInput)
             }
         }
     }
 
-    /// An open app: Volume slider, Output and Input choices, Reset.
+    /// An open app: Volume slider and Output choices if it plays, Input choices if it captures, Reset.
     private func addAppSettings(
         to rows: inout [PanelRow],
         _ bundleID: String,
         _ name: String,
         _ settings: AppAudioSettings?,
         outputs: [AudioDevice],
-        inputs: [AudioDevice]
+        inputs: [AudioDevice],
+        showOutput: Bool,
+        showInput: Bool
     ) {
+        if showOutput {
+            addAppVolume(to: &rows, bundleID, name, settings)
+        }
+        for direction in Direction.allCases where direction == .output ? showOutput : showInput {
+            addAppDevice(to: &rows, bundleID, name, settings, direction, devices: direction == .output ? outputs : inputs)
+        }
+
+        let reset = PillButton("Reset")
+        reset.isEnabled = settings != nil
+        reset.onClick = { [weak self] in
+            self?.resetApp(bundleID)
+            self?.rebuildOpenMenu()
+        }
+        rows.append(ButtonsRow([reset], indent: 1))
+    }
+
+    private func addAppVolume(to rows: inout [PanelRow], _ bundleID: String, _ name: String, _ settings: AppAudioSettings?) {
         let slider: SliderControl
         if MusicVolume.handles(bundleID) {
             slider = SliderControl(percent: musicVolume.cached ?? settings?.volume ?? 100, label: "\(name) volume")
@@ -646,39 +669,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // The app's summary is redrawn once the drag ends.
         slider.onCommit = { [weak self] _ in self?.rebuildOpenMenu() }
         rows.append(SliderRow("Volume", slider: slider, indent: 1))
+    }
 
-        for direction in Direction.allCases {
-            let uid = direction == .output ? settings?.outputUID : settings?.inputUID
-            let savedName = direction == .output ? settings?.outputName : settings?.inputName
-            let devices = direction == .output ? outputs : inputs
-            let connected = uid.map { uid in devices.contains { $0.uid == uid } } ?? true
-            let key = "app.\(bundleID).\(direction.label)"
-            let open = expanded.contains(key)
-            let value = (savedName ?? "System Default") + (connected ? "" : " (not connected)")
-            let row = ValueRow(direction.label, value: value, warning: !connected, open: open, indent: 1)
-            row.onClick = { [weak self] in self?.toggle(key) }
-            rows.append(row)
-            guard open else { continue }
-            let choices = [(uid: String?.none, name: "System Default")] + devices.map { (uid: Optional($0.uid), name: $0.name) }
-            for choice in choices {
-                let choiceRow = ChoiceRow(choice.name, selected: choice.uid == uid, indent: 2)
-                choiceRow.onClick = { [weak self] in
-                    self?.selectAppDevice(bundleID, appName: name, direction, uid: choice.uid,
-                                          deviceName: choice.uid == nil ? nil : choice.name)
-                    self?.expanded.remove(key)
-                    self?.rebuildOpenMenu()
-                }
-                rows.append(choiceRow)
+    private func addAppDevice(
+        to rows: inout [PanelRow],
+        _ bundleID: String,
+        _ name: String,
+        _ settings: AppAudioSettings?,
+        _ direction: Direction,
+        devices: [AudioDevice]
+    ) {
+        let uid = direction == .output ? settings?.outputUID : settings?.inputUID
+        let savedName = direction == .output ? settings?.outputName : settings?.inputName
+        let connected = uid.map { uid in devices.contains { $0.uid == uid } } ?? true
+        let key = "app.\(bundleID).\(direction.label)"
+        let open = expanded.contains(key)
+        let value = (savedName ?? "System Default") + (connected ? "" : " (not connected)")
+        let row = ValueRow(direction.label, value: value, warning: !connected, open: open, indent: 1)
+        row.onClick = { [weak self] in self?.toggle(key) }
+        rows.append(row)
+        guard open else { return }
+        let choices = [(uid: String?.none, name: "System Default")] + devices.map { (uid: Optional($0.uid), name: $0.name) }
+        for choice in choices {
+            let choiceRow = ChoiceRow(choice.name, selected: choice.uid == uid, indent: 2)
+            choiceRow.onClick = { [weak self] in
+                self?.selectAppDevice(bundleID, appName: name, direction, uid: choice.uid,
+                                      deviceName: choice.uid == nil ? nil : choice.name)
+                self?.expanded.remove(key)
+                self?.rebuildOpenMenu()
             }
+            rows.append(choiceRow)
         }
-
-        let reset = PillButton("Reset")
-        reset.isEnabled = settings != nil
-        reset.onClick = { [weak self] in
-            self?.resetApp(bundleID)
-            self?.rebuildOpenMenu()
-        }
-        rows.append(ButtonsRow([reset], indent: 1))
     }
 
     private func selectAppDevice(_ bundleID: String, appName: String, _ direction: Direction, uid: String?, deviceName: String?) {

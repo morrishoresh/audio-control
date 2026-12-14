@@ -14,7 +14,10 @@ struct AppAudioSettings: Codable, Equatable {
     var inputUID: String?
     var inputName: String?
 
-    var isDefault: Bool { volume == (originalVolume ?? 100) && outputUID == nil && inputUID == nil }
+    var isDefault: Bool { !hasOutputChange && inputUID == nil }
+
+    /// Volume or output device differs from the default.
+    var hasOutputChange: Bool { volume != (originalVolume ?? 100) || outputUID != nil }
 
     var summary: String? {
         var parts: [String] = []
