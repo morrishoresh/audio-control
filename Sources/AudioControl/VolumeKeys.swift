@@ -118,7 +118,10 @@ final class VolumeKeys {
         guard type == Self.systemDefined, let nsEvent = NSEvent(cgEvent: event),
               nsEvent.subtype.rawValue == Self.auxControlButtons else { return false }
         let key = (nsEvent.data1 & 0xFFFF_0000) >> 16
-        guard key == Self.soundUp || key == Self.soundDown, shouldHandle() else { return false }
+        guard key == Self.soundUp || key == Self.soundDown else { return false }
+        let handled = shouldHandle()
+        log.notice("DBG key \(key) data1 \(String(nsEvent.data1, radix: 16), privacy: .public) handled \(handled)")
+        guard handled else { return false }
         if (nsEvent.data1 & 0xFF00) >> 8 == Self.keyDown {
             onStep(key == Self.soundUp ? Self.step : -Self.step)
         }
