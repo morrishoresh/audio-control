@@ -283,6 +283,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         pollTimer = timer
     }
 
+    /// Quitting while the menu is open can leave the auto-hidden Dock unable to slide in, so the menu closes first.
+    @objc private func quitFromMenu() {
+        statusItem.menu?.cancelTracking()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { NSApp.terminate(nil) }
+    }
+
     func menuDidClose(_ menu: NSMenu) {
         menuIsOpen = false
         pollTimer?.invalidate()
@@ -353,11 +359,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let login = SwitchRow("Launch at Login", isOn: SMAppService.mainApp.status == .enabled)
         login.onClick = { [weak self] in self?.toggleLaunchAtLogin() }
         let quit = PillButton("Quit")
-        quit.onClick = { NSApp.terminate(nil) }
+        quit.onClick = { [weak self] in self?.quitFromMenu() }
         addCard([login, ButtonsRow([quit])], to: menu)
 
         // Not shown; keeps ⌘Q working while the menu is open.
-        let quitKey = NSMenuItem(title: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let quitKey = NSMenuItem(title: "Quit", action: #selector(quitFromMenu), keyEquivalent: "q")
+        quitKey.target = self
         quitKey.isHidden = true
         quitKey.allowsKeyEquivalentWhenHidden = true
         menu.addItem(quitKey)
