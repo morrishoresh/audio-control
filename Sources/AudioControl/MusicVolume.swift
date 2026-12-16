@@ -26,6 +26,10 @@ final class MusicVolume {
     /// start from `sent` instead.
     private var lastSent: (sent: Int, readBack: Int)?
     private var sending = false
+    /// Percent one `adjust` step moves the volume: 1, or one level of a receiver under network control.
+    private var stepPercent: Double = 1
+    /// Volume expected once the changes made so far are sent, kept unrounded so steps of less than 1% add up.
+    private var predicted: Double?
     /// Incremented on every `set`, so a read that started before a change is discarded instead of undoing it.
     private var setCount = 0
     /// A read is in progress; further refreshes are skipped until it finishes (the menu polls every second).
@@ -52,6 +56,7 @@ final class MusicVolume {
                     self.refreshing = false
                     guard let volume, self.setCount == startCount else { return }
                     self.cached = volume
+                    self.predicted = Double(volume)
                     completion(volume)
                 }
             }
@@ -61,6 +66,7 @@ final class MusicVolume {
     func set(_ volume: Int) {
         setCount += 1
         cached = volume
+        predicted = Double(volume)
         guard isRunning else { return }
         pending = (volume, 0)
         sendNext()
@@ -71,6 +77,12 @@ final class MusicVolume {
         setCount += 1
         log.notice("DBG adjust \(delta) running \(self.isRunning) sending \(self.sending) cached \(String(describing: self.cached), privacy: .public)")
         guard isRunning else { return }
+        // The slider moves at once; the volume Music reports replaces this once nothing more is waiting to be sent.
+        if let base = predicted ?? cached.map(Double.init) {
+            let next = min(100, max(0, base + Double(delta) * stepPercent))
+            predicted = next
+            cached = Int(next.rounded())
+        }
         pending = (pending?.volume, (pending?.delta ?? 0) + delta)
         sendNext()
     }
@@ -88,6 +100,7 @@ final class MusicVolume {
             // level, so most 1% steps would round to the level they started from.
             var networkNames: [String] = []
             var reported: Int?
+            var step: Double = 1
             for name in names {
                 guard let level = receivers.level(airPlayName: name) else { continue }
                 let wanted = change.volume.map { level.max * Double($0) / 100 } ?? level.volume + Double(change.delta)
@@ -95,7 +108,10 @@ final class MusicVolume {
                 guard receivers.setLevel(airPlayName: name, target) else { continue }
                 networkNames.append(name)
                 let percent = ReceiverControl.Level(volume: Double(target), max: level.max).percent
-                reported = reported ?? percent
+                if reported == nil {
+                    reported = percent
+                    step = 100 / level.max
+                }
                 log.info("\(name, privacy: .public) volume set to level \(target) (\(percent)%) over network control")
             }
 
@@ -117,9 +133,11 @@ final class MusicVolume {
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     self.lastSent = sent
-                    // A `set` waiting to be sent has already put its own value in `cached`.
-                    if let reported, self.pending?.volume == nil {
+                    self.stepPercent = step
+                    // With more changes waiting, `cached` already holds the volume expected after them.
+                    if let reported, self.pending == nil {
                         self.cached = reported
+                        self.predicted = Double(reported)
                         self.onReport(reported)
                     }
                     self.sending = false

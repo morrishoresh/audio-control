@@ -32,6 +32,11 @@ final class VolumeHUD {
             return
         }
         waiting = nil
+        // A panel left on another Space despite canJoinAllSpaces is replaced, so it opens on the current one.
+        if let stale = self.panel, !stale.isOnActiveSpace {
+            stale.orderOut(nil)
+            self.panel = nil
+        }
         let panel = self.panel ?? makePanel()
         titleField.stringValue = title
         if let percent { setLevel(percent) }
