@@ -1,5 +1,4 @@
 import AppKit
-import os
 
 /// On-screen volume indicator like the one macOS shows for the volume keys: a panel at the top right of the screen
 /// with a title, a speaker icon and the menu's slider. Shown by `show`, fades out after a moment without changes,
@@ -26,7 +25,6 @@ final class VolumeHUD {
     /// Shows `percent` and restarts the fade-out delay. With nil (level not known yet), waits for `update`
     /// instead of showing a wrong level; while visible, keeps the current level.
     func show(title: String, percent: Int?) {
-        Logger(subsystem: "com.morrishoresh.AudioControl", category: "hud").notice("DBG show \(String(describing: percent), privacy: .public) visible \(self.isVisible)")
         guard percent != nil || isVisible else {
             waiting = (title, Date())
             return
@@ -64,7 +62,6 @@ final class VolumeHUD {
 
     /// Updates the level while the HUD is visible, or shows it if a `show` is waiting for the level.
     func update(percent: Int) {
-        Logger(subsystem: "com.morrishoresh.AudioControl", category: "hud").notice("DBG update \(percent) waiting \(String(describing: self.waiting), privacy: .public) visible \(self.isVisible)")
         if let waiting, Date().timeIntervalSince(waiting.since) < Self.visibleFor {
             show(title: waiting.title, percent: percent)
         } else if isVisible {

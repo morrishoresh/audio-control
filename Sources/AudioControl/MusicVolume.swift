@@ -75,7 +75,6 @@ final class MusicVolume {
     /// Changes the volume by `delta` from Music's current volume; changes made before it is sent are combined.
     func adjust(by delta: Int) {
         setCount += 1
-        log.notice("DBG adjust \(delta) running \(self.isRunning) sending \(self.sending) cached \(String(describing: self.cached), privacy: .public)")
         guard isRunning else { return }
         // The slider moves at once; the volume Music reports replaces this once nothing more is waiting to be sent.
         if let base = predicted ?? cached.map(Double.init) {
@@ -93,9 +92,7 @@ final class MusicVolume {
         sending = true
         let lastSent = self.lastSent
         queue.async { [log, receivers] in
-            let t0 = Date()
             let names = Self.remoteNames(log: log)
-            log.notice("DBG send \(String(describing: change), privacy: .public) names \(names, privacy: .public) in \(Date().timeIntervalSince(t0))")
             // Receivers under network control step in their own levels: 1% of the volume limit is less than a
             // level, so most 1% steps would round to the level they started from.
             var networkNames: [String] = []
@@ -129,7 +126,6 @@ final class MusicVolume {
                     reported = reported ?? sent?.readBack
                 }
             }
-            log.notice("DBG sent network \(networkNames, privacy: .public) reported \(String(describing: reported), privacy: .public) sent \(String(describing: sent), privacy: .public) total \(Date().timeIntervalSince(t0))")
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     self.lastSent = sent
