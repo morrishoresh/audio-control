@@ -141,6 +141,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         volumeKeys.onStep = { [weak self] delta in
             guard let self else { return }
             musicVolume.adjust(by: delta)
+            // A receiver also connected over Bluetooth reports its new level to macOS, which shows its own indicator.
+            if let receiver = musicVolume.networkReceiver, AudioDevices.isBluetoothOutputConnected(named: receiver) {
+                return
+            }
             volumeHUD.show(title: "Music", percent: musicVolume.cached)
         }
         musicVolume.onReport = { [weak self] percent in self?.volumeHUD.update(percent: percent) }

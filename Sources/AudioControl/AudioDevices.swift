@@ -141,6 +141,19 @@ enum AudioDevices {
         return value.pointee
     }
 
+    /// Whether an output device named `name` is connected over Bluetooth.
+    static func isBluetoothOutputConnected(named name: String) -> Bool {
+        devices(.output).contains { $0.name == name && transportType($0.id) == kAudioDeviceTransportTypeBluetooth }
+    }
+
+    private static func transportType(_ id: AudioDeviceID) -> UInt32? {
+        var address = globalAddress(kAudioDevicePropertyTransportType)
+        var type: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        guard AudioObjectGetPropertyData(id, &address, 0, nil, &size, &type) == noErr else { return nil }
+        return type
+    }
+
     static func unmute(_ id: AudioDeviceID, _ direction: Direction) {
         _ = setProperty(id, direction, kAudioDevicePropertyMute, element: kAudioObjectPropertyElementMain, value: UInt32(0))
     }

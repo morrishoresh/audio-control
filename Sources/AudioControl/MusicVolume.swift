@@ -13,6 +13,8 @@ final class MusicVolume {
 
     /// Last volume read from or set on Music.
     private(set) var cached: Int?
+    /// AirPlay name of the receiver whose level `cached` is, if it is set over network control.
+    private(set) var networkReceiver: String?
     /// Called with the volume Music reports after each change is sent.
     var onReport: (Int) -> Void = { _ in }
 
@@ -50,12 +52,13 @@ final class MusicVolume {
         refreshing = true
         let startCount = setCount
         queue.async { [log, receivers] in
-            let volume = Self.read(names: Self.remoteNames(log: log), receivers: receivers, log: log)
+            let result = Self.read(names: Self.remoteNames(log: log), receivers: receivers, log: log)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     self.refreshing = false
-                    guard let volume, self.setCount == startCount else { return }
+                    guard let (volume, networkReceiver) = result, self.setCount == startCount else { return }
                     self.cached = volume
+                    self.networkReceiver = networkReceiver
                     self.predicted = Double(volume)
                     completion(volume)
                 }
@@ -130,6 +133,7 @@ final class MusicVolume {
                 MainActor.assumeIsolated {
                     self.lastSent = sent
                     self.stepPercent = step
+                    self.networkReceiver = networkNames.first
                     // With more changes waiting, `cached` already holds the volume expected after them.
                     if let reported, self.pending == nil {
                         self.cached = reported
@@ -143,10 +147,15 @@ final class MusicVolume {
         }
     }
 
-    /// The first selected receiver's volume over network control, otherwise Music's volume over AppleScript.
-    private nonisolated static func read(names: [String], receivers: ReceiverControl, log: Logger) -> Int? {
-        names.first.flatMap { receivers.level(airPlayName: $0)?.percent }
-            ?? run(getScript(excluding: []), log: log).map { Int($0.int32Value) }
+    /// The first selected receiver's volume over network control and its name, otherwise Music's volume over
+    /// AppleScript.
+    private nonisolated static func read(
+        names: [String], receivers: ReceiverControl, log: Logger
+    ) -> (volume: Int, networkReceiver: String?)? {
+        if let name = names.first, let level = receivers.level(airPlayName: name) {
+            return (level.percent, name)
+        }
+        return run(getScript(excluding: []), log: log).map { (Int($0.int32Value), nil) }
     }
 
     /// Selected AirPlay receivers other than this Mac.
