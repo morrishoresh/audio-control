@@ -42,6 +42,7 @@ macOS has no per-app input selection, so Input switches the system default input
 2. Current Output / Current Input: change the current device from its pop-up. Output Settings / Input Settings: under Target · set at launch and wake, pick the Device and turn on Set volume to pick a level (off = "Don't Change"); Apply Now, below these cards, applies both targets and their volumes at once; under When a device connects, Auto-switch devices sets which devices may take over as they connect.
 3. Apps -> click an app -> set Volume, Output, Input.
 4. Turn on Launch at Login.
+5. Keyboard Shortcuts… lists the shortcuts.
 
 The meters at the top show the volume of the current output and input devices, with a status line saying whether they are the targets. Drag a meter's needle to change that device's volume.
 

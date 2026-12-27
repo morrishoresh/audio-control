@@ -288,6 +288,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// Quitting while the menu is open can leave the auto-hidden Dock unable to slide in, so the menu closes first.
+    @objc private func showShortcuts() {
+        ShortcutsWindow.show(AppShortcuts.all)
+    }
+
     @objc private func quitFromMenu() {
         statusItem.menu?.cancelTracking()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { NSApp.terminate(nil) }
@@ -360,6 +364,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         addAppRows(to: &apps)
         addCard(apps, to: menu)
         
+        let shortcuts = NSMenuItem(title: "Keyboard Shortcuts…", action: #selector(showShortcuts), keyEquivalent: "")
+        shortcuts.target = self
+        menu.addItem(shortcuts)
+        menu.addItem(SpacerRow().menuItem())
+
         let login = SwitchRow("Launch at Login", isOn: SMAppService.mainApp.status == .enabled)
         login.onClick = { [weak self] in self?.toggleLaunchAtLogin() }
         let quit = PillButton("Quit")
